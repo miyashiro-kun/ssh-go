@@ -18,12 +18,15 @@ import (
 
 const (
 	ConfigFile = "ssh_config.json"
-	SocksPort  = "1080"
+	WinWidth   = 350
+	WinHeight  = 495
+	CornerRad  = 20
 )
 
 type Config struct {
 	Username      string `json:"username"`
 	Host          string `json:"host"`
+	LocalPort     string `json:"local_port"`
 	Password      string `json:"password"`
 	AutoReconnect bool   `json:"auto_reconnect"`
 }
@@ -32,6 +35,13 @@ type Response struct {
 	Status     string `json:"status"`
 	Message    string `json:"message"`
 	AuthFailed bool   `json:"auth_failed"`
+}
+
+type margins struct {
+	cxLeftWidth    int32
+	cxRightWidth   int32
+	cyTopHeight    int32
+	cyBottomHeight int32
 }
 
 var (
@@ -43,24 +53,31 @@ var (
 	autoReconnect bool
 	lastUser      string
 	lastHost      string
+	lastPort      string
 	lastPass      string
 	appWindow     webview.WebView
 
-	user32               = syscall.NewLazyDLL("user32.dll")
-	dwmapi               = syscall.NewLazyDLL("dwmapi.dll")
-	procGetWindowLongW   = user32.NewProc("GetWindowLongW")
-	procSetWindowLongW   = user32.NewProc("SetWindowLongW")
-	procSetWindowPos     = user32.NewProc("SetWindowPos")
-	procReleaseCapture   = user32.NewProc("ReleaseCapture")
-	procSendMessageW     = user32.NewProc("SendMessageW")
-	procDwmSetWindowAttr = dwmapi.NewProc("DwmSetWindowAttribute")
+	user32                    = syscall.NewLazyDLL("user32.dll")
+	gdi32                     = syscall.NewLazyDLL("gdi32.dll")
+	dwmapi                    = syscall.NewLazyDLL("dwmapi.dll")
+	procGetWindowLongW        = user32.NewProc("GetWindowLongW")
+	procSetWindowLongW        = user32.NewProc("SetWindowLongW")
+	procSetWindowPos          = user32.NewProc("SetWindowPos")
+	procSetWindowRgn          = user32.NewProc("SetWindowRgn")
+	procReleaseCapture        = user32.NewProc("ReleaseCapture")
+	procSendMessageW          = user32.NewProc("SendMessageW")
+	procCreateRoundRectRgn    = gdi32.NewProc("CreateRoundRectRgn")
+	procDwmSetWindowAttr      = dwmapi.NewProc("DwmSetWindowAttribute")
+	procDwmExtendFrameIntoCli = dwmapi.NewProc("DwmExtendFrameIntoClientArea")
 )
 
-func applyFramelessRounded(hwnd uintptr) {
+func applyPureRoundedWindow(hwnd uintptr, width, height, radius int) {
 	const (
 		GWL_STYLE       = ^uintptr(15)
 		WS_CAPTION      = 0x00C00000
 		WS_THICKFRAME   = 0x00040000
+		WS_BORDER       = 0x00800000
+		WS_DLGFRAME     = 0x00400000
 		WS_POPUP        = 0x80000000
 		SWP_NOMOVE      = 0x0002
 		SWP_NOSIZE      = 0x0001
@@ -71,11 +88,20 @@ func applyFramelessRounded(hwnd uintptr) {
 	)
 
 	style, _, _ := procGetWindowLongW.Call(hwnd, GWL_STYLE)
-	style = (style &^ (WS_CAPTION | WS_THICKFRAME)) | WS_POPUP
+	style = (style &^ (WS_CAPTION | WS_THICKFRAME | WS_BORDER | WS_DLGFRAME)) | WS_POPUP
 	procSetWindowLongW.Call(hwnd, GWL_STYLE, style)
+
+	m := margins{-1, -1, -1, -1}
+	procDwmExtendFrameIntoCli.Call(hwnd, uintptr(unsafe.Pointer(&m)))
 
 	cornerPref := uint32(DWMWCP_ROUND)
 	procDwmSetWindowAttr.Call(hwnd, DWMWA_CORNER, uintptr(unsafe.Pointer(&cornerPref)), unsafe.Sizeof(cornerPref))
+
+	ellipse := uintptr(radius * 2)
+	rgn, _, _ := procCreateRoundRectRgn.Call(0, 0, uintptr(width+1), uintptr(height+1), ellipse, ellipse)
+	if rgn != 0 {
+		procSetWindowRgn.Call(hwnd, rgn, 1)
+	}
 
 	procSetWindowPos.Call(hwnd, 0, 0, 0, 0, 0, SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_FRAMECHANGE)
 }
@@ -110,12 +136,26 @@ const htmlUI = `<!DOCTYPE html>
     --success: #10b981; --danger: #ef4444; --border: #cbd5e1;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', system-ui, sans-serif; user-select: none; }
-  html, body { background: transparent; color: var(--text); height: 100vh; overflow: hidden; }
+  html, body {
+    background: var(--surface);
+    color: var(--text);
+    width: 100vw;
+    height: 100vh;
+    overflow: hidden;
+    border-radius: 20px;
+  }
   .card {
-    background: var(--surface); width: 100%; height: 100%;
-    border-radius: 20px; border: 1px solid rgba(148, 163, 184, 0.35);
-    padding: 44px 24px 24px; display: flex; flex-direction: column;
-    justify-content: center; position: relative; overflow: hidden;
+    background: var(--surface);
+    width: 100%;
+    height: 100%;
+    border-radius: 20px;
+    border: 1.5px solid rgba(148, 163, 184, 0.35);
+    padding: 42px 24px 22px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    position: relative;
+    overflow: hidden;
   }
 
   /* Custom Titlebar */
@@ -141,26 +181,34 @@ const htmlUI = `<!DOCTYPE html>
   .win-btn.close:hover { background: #fee2e2; color: var(--danger); }
   .win-btn:active { transform: scale(0.9); }
 
-  .header { text-align: center; margin-bottom: 20px; }
-  .badge { width: 46px; height: 46px; background: #eff6ff; color: var(--primary); border-radius: 15px; display: inline-flex; align-items: center; justify-content: center; margin-bottom: 8px; box-shadow: 0 4px 12px rgba(37,99,235,0.12); transition: transform 0.3s cubic-bezier(0.34,1.56,0.64,1); }
+  .header { text-align: center; margin-bottom: 18px; }
+  .badge { width: 44px; height: 44px; background: #eff6ff; color: var(--primary); border-radius: 14px; display: inline-flex; align-items: center; justify-content: center; margin-bottom: 8px; box-shadow: 0 4px 12px rgba(37,99,235,0.12); transition: transform 0.3s cubic-bezier(0.34,1.56,0.64,1); }
   .badge:hover { transform: scale(1.08) rotate(-4deg); }
-  h2 { font-size: 18.5px; font-weight: 700; }
+  h2 { font-size: 18px; font-weight: 700; }
   .sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
 
   .field { position: relative; margin-bottom: 14px; }
-  .field input { width: 100%; padding: 13px 14px; font-size: 14px; border: 1.5px solid var(--border); border-radius: 12px; outline: none; background: transparent; color: var(--text); transition: 0.2s; }
+  .field input { width: 100%; padding: 12.5px 14px; font-size: 14px; border: 1.5px solid var(--border); border-radius: 12px; outline: none; background: transparent; color: var(--text); transition: 0.2s; }
   .field input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(37,99,235,0.15); }
   .field label { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); background: var(--surface); padding: 0 6px; color: var(--muted); font-size: 14px; pointer-events: none; transition: 0.2s; }
   .field input:focus ~ label, .field input:not(:placeholder-shown) ~ label { top: 0; font-size: 11px; font-weight: 600; color: var(--primary); }
 
-  /* Action Row: Connect Button + Auto-Connect Toggle */
-  .action-row {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    margin-top: 4px;
+  /* Floating Label khusus input yang punya placeholder terlihat (seperti Port 1080) */
+  .field.always-float label {
+    top: 0;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .field.always-float input:focus ~ label {
+    color: var(--primary);
+  }
+  .field input::placeholder {
+    color: #94a3b8;
+    opacity: 1;
   }
 
+  .action-row { display: flex; align-items: center; gap: 10px; margin-top: 4px; }
   .btn { position: relative; overflow: hidden; flex: 1; padding: 13px 14px; border: none; border-radius: 12px; background: var(--primary); color: #fff; font-size: 14px; font-weight: 600; cursor: pointer; box-shadow: 0 4px 14px rgba(37,99,235,0.3); transition: 0.2s; display: flex; align-items: center; justify-content: center; gap: 8px; }
   .btn:hover { background: var(--primary-h); }
   .btn:active { transform: scale(0.98); }
@@ -168,75 +216,26 @@ const htmlUI = `<!DOCTYPE html>
   .btn.danger { width: 100%; background: #fee2e2; color: var(--danger); box-shadow: none; }
   .btn.danger:hover { background: #fecaca; }
 
-  /* Material 3 Switch Pill */
   .auto-pill {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    background: #f8fafc;
-    border: 1.5px solid var(--border);
-    border-radius: 12px;
-    padding: 6px 10px;
-    cursor: pointer;
-    transition: border-color 0.2s, background 0.2s;
-    min-width: 78px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    background: #f8fafc; border: 1.5px solid var(--border); border-radius: 12px;
+    padding: 6px 10px; cursor: pointer; transition: border-color 0.2s, background 0.2s; min-width: 78px;
   }
-  .auto-pill.active {
-    border-color: var(--primary);
-    background: #eff6ff;
-  }
-  .auto-label {
-    font-size: 10px;
-    font-weight: 700;
-    color: var(--muted);
-    margin-bottom: 4px;
-    letter-spacing: 0.2px;
-  }
-  .auto-pill.active .auto-label {
-    color: var(--primary);
-  }
-  .md-switch {
-    position: relative;
-    width: 34px;
-    height: 18px;
-    background: #cbd5e1;
-    border-radius: 20px;
-    transition: background 0.25s;
-  }
+  .auto-pill.active { border-color: var(--primary); background: #eff6ff; }
+  .auto-label { font-size: 10px; font-weight: 700; color: var(--muted); margin-bottom: 4px; letter-spacing: 0.2px; }
+  .auto-pill.active .auto-label { color: var(--primary); }
+  .md-switch { position: relative; width: 34px; height: 18px; background: #cbd5e1; border-radius: 20px; transition: background 0.25s; }
   .md-switch::after {
-    content: "";
-    position: absolute;
-    top: 2px;
-    left: 2px;
-    width: 14px;
-    height: 14px;
-    background: white;
-    border-radius: 50%;
-    box-shadow: 0 1px 3px rgba(0,0,0,0.25);
+    content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px;
+    background: white; border-radius: 50%; box-shadow: 0 1px 3px rgba(0,0,0,0.25);
     transition: transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
   }
-  .auto-pill.active .md-switch {
-    background: var(--primary);
-  }
-  .auto-pill.active .md-switch::after {
-    transform: translateX(16px);
-  }
+  .auto-pill.active .md-switch { background: var(--primary); }
+  .auto-pill.active .md-switch::after { transform: translateX(16px); }
 
-  .edit-pass-link {
-    text-align: right;
-    margin-top: 10px;
-  }
-  .edit-pass-link span {
-    font-size: 11.5px;
-    color: var(--muted);
-    cursor: pointer;
-    font-weight: 600;
-  }
-  .edit-pass-link span:hover {
-    color: var(--primary);
-    text-decoration: underline;
-  }
+  .edit-pass-link { text-align: right; margin-top: 10px; }
+  .edit-pass-link span { font-size: 11.5px; color: var(--muted); cursor: pointer; font-weight: 600; }
+  .edit-pass-link span:hover { color: var(--primary); text-decoration: underline; }
 
   span.ripple { position: absolute; border-radius: 50%; transform: scale(0); animation: ripple 0.6s linear; background: rgba(255,255,255,0.45); pointer-events: none; }
   @keyframes ripple { to { transform: scale(4); opacity: 0; } }
@@ -296,10 +295,14 @@ const htmlUI = `<!DOCTYPE html>
     <div class="header">
       <div class="badge"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></div>
       <h2>SSH SOCKS5 Tunnel</h2>
-      <div class="sub">127.0.0.1:1080</div>
+      <div class="sub" id="sub-port">127.0.0.1:1080</div>
     </div>
     <div class="field"><input type="text" id="user" placeholder=" " autocomplete="off"><label>Username</label></div>
     <div class="field"><input type="text" id="host" placeholder=" " autocomplete="off"><label>Host / IP Server</label></div>
+    <div class="field always-float">
+      <input type="text" id="local-port" inputmode="numeric" placeholder="1080" autocomplete="off" oninput="updateSubtitlePort()">
+      <label>Port Lokal (Default 1080)</label>
+    </div>
 
     <div class="action-row">
       <button id="btn-conn" class="btn" onclick="handleConnectClick()"><span>Connect</span></button>
@@ -321,7 +324,7 @@ const htmlUI = `<!DOCTYPE html>
       <div class="check-circle"><svg class="check-svg" viewBox="0 0 36 36"><path class="check-path" d="M8 18.5 L15 25.5 L28 11.5"/></svg></div>
     </div>
     <div class="status-title">Terkoneksi</div>
-    <div class="pill" id="detail">user@host • :1080</div>
+    <div class="pill" id="detail">user@host • 127.0.0.1:1080</div>
     <div><span class="auto-badge" id="auto-status-badge">Auto-Reconnect: Aktif</span></div>
     <button class="btn danger" onclick="doDisconnect()">Putuskan Koneksi</button>
   </div>
@@ -354,11 +357,26 @@ const htmlUI = `<!DOCTYPE html>
     c.className = 'ripple'; const o = b.querySelector('.ripple'); if (o) o.remove(); b.appendChild(c);
   }));
 
+  function getActivePort() {
+    const raw = document.getElementById('local-port').value.trim();
+    return raw === "" ? "1080" : raw;
+  }
+
+  function updateSubtitlePort() {
+    const val = document.getElementById('local-port').value.replace(/[^0-9]/g, '');
+    document.getElementById('local-port').value = val;
+    document.getElementById('sub-port').textContent = "127.0.0.1:" + (val === "" ? "1080" : val);
+  }
+
   window.addEventListener('DOMContentLoaded', async () => {
     if (window.goGetConfig) {
       const c = await window.goGetConfig();
       if (c.username) { document.getElementById('user').value = c.username; savedUser = c.username; }
       if (c.host) { document.getElementById('host').value = c.host; savedHost = c.host; }
+      if (c.local_port && c.local_port !== "1080") {
+        document.getElementById('local-port').value = c.local_port;
+      }
+      updateSubtitlePort();
       if (c.password) { savedPass = c.password; }
       isAuto = !!c.auto_reconnect;
       updateAutoUI();
@@ -386,11 +404,12 @@ const htmlUI = `<!DOCTYPE html>
   function handleConnectClick() {
     const u = document.getElementById('user').value.trim();
     const h = document.getElementById('host').value.trim();
+    const port = getActivePort();
     if (!u || !h) return toast("Username dan Host wajib diisi!");
+    if (isNaN(port) || Number(port) < 1 || Number(port) > 65535) return toast("Port harus antara 1 - 65535!");
 
-    // Jika password sudah tersimpan untuk user & host yang sama, langsung konek!
     if (savedPass && u === savedUser && h === savedHost) {
-      startConnect(u, h, savedPass);
+      startConnect(u, h, port, savedPass);
     } else {
       openModal(false);
     }
@@ -416,21 +435,22 @@ const htmlUI = `<!DOCTYPE html>
   function doConnectFromModal() {
     const u = document.getElementById('user').value.trim();
     const h = document.getElementById('host').value.trim();
+    const port = getActivePort();
     const p = document.getElementById('pass').value;
     closeModal();
-    startConnect(u, h, p);
+    startConnect(u, h, port, p);
   }
 
-  function startConnect(u, h, p) {
+  function startConnect(u, h, port, p) {
     savedUser = u; savedHost = h; savedPass = p;
     setLoad(true, 'Menghubungkan...');
-    window.goStartConnect(u, h, p, isAuto);
+    window.goStartConnect(u, h, port, p, isAuto);
   }
 
-  window.onConnectResult = (res, u, h) => {
+  window.onConnectResult = (res, u, h, port) => {
     setLoad(false);
     if (res.status === "ok") {
-      document.getElementById('detail').textContent = u + "@" + h + " • 127.0.0.1:1080";
+      document.getElementById('detail').textContent = u + "@" + h + " • 127.0.0.1:" + port;
       document.getElementById('v-in').classList.add('hidden');
       document.getElementById('v-ok').classList.remove('hidden');
       const pb = document.getElementById('p-box'); pb.classList.remove('animate-check'); void pb.offsetWidth; pb.classList.add('animate-check');
@@ -467,17 +487,24 @@ const htmlUI = `<!DOCTYPE html>
 func getConfig() Config {
 	data, err := os.ReadFile(ConfigFile)
 	if err != nil {
-		return Config{}
+		return Config{LocalPort: "1080"}
 	}
 	var cfg Config
 	_ = json.Unmarshal(data, &cfg)
+	if strings.TrimSpace(cfg.LocalPort) == "" {
+		cfg.LocalPort = "1080"
+	}
 	return cfg
 }
 
-func saveConfig(user, host, pass string, auto bool) {
+func saveConfig(user, host, localPort, pass string, auto bool) {
+	if strings.TrimSpace(localPort) == "" {
+		localPort = "1080"
+	}
 	data, _ := json.Marshal(Config{
 		Username:      user,
 		Host:          host,
+		LocalPort:     localPort,
 		Password:      pass,
 		AutoReconnect: auto,
 	})
@@ -501,29 +528,36 @@ func cleanup(isManual bool) {
 	}
 }
 
-func sendConnectResult(res Response, user, host string) {
+func sendConnectResult(res Response, user, host, port string) {
 	if appWindow == nil {
 		return
 	}
 	resJSON, _ := json.Marshal(res)
 	userJSON, _ := json.Marshal(user)
 	hostJSON, _ := json.Marshal(host)
-	script := "window.onConnectResult(" + string(resJSON) + "," + string(userJSON) + "," + string(hostJSON) + ")"
+	portJSON, _ := json.Marshal(port)
+	script := "window.onConnectResult(" + string(resJSON) + "," + string(userJSON) + "," + string(hostJSON) + "," + string(portJSON) + ")"
 	appWindow.Dispatch(func() {
 		appWindow.Eval(script)
 	})
 }
 
-func connectWorker(user, host, password string, auto bool, isRetry bool) {
+func connectWorker(user, host, localPort, password string, auto bool, isRetry bool) {
+	localPort = strings.TrimSpace(localPort)
+	if localPort == "" {
+		localPort = "1080"
+	}
+
 	mu.Lock()
 	manualStop = false
 	autoReconnect = auto
 	lastUser = user
 	lastHost = host
+	lastPort = localPort
 	lastPass = password
 	mu.Unlock()
 
-	saveConfig(user, host, password, auto)
+	saveConfig(user, host, localPort, password, auto)
 	cleanup(false)
 
 	target := host
@@ -545,14 +579,14 @@ func connectWorker(user, host, password string, auto bool, isRetry bool) {
 		errMsg := err.Error()
 		authErr := strings.Contains(errMsg, "unable to authenticate")
 		if authErr {
-			saveConfig(user, host, "", auto)
+			saveConfig(user, host, localPort, "", auto)
 		}
 		if !isRetry || authErr {
 			sendConnectResult(Response{
 				Status:     "error",
 				Message:    "Gagal: " + errMsg,
 				AuthFailed: authErr,
-			}, user, host)
+			}, user, host, localPort)
 		}
 		if !authErr {
 			triggerAutoReconnectLoop()
@@ -568,14 +602,14 @@ func connectWorker(user, host, password string, auto bool, isRetry bool) {
 	server, err := socks5.New(socksConf)
 	if err != nil {
 		_ = client.Close()
-		sendConnectResult(Response{Status: "error", Message: "Gagal init SOCKS5: " + err.Error()}, user, host)
+		sendConnectResult(Response{Status: "error", Message: "Gagal init SOCKS5: " + err.Error()}, user, host, localPort)
 		return
 	}
 
-	ln, err := net.Listen("tcp", "127.0.0.1:"+SocksPort)
+	ln, err := net.Listen("tcp", "127.0.0.1:"+localPort)
 	if err != nil {
 		_ = client.Close()
-		sendConnectResult(Response{Status: "error", Message: "Port 1080 sedang dipakai!"}, user, host)
+		sendConnectResult(Response{Status: "error", Message: "Port " + localPort + " sedang dipakai!"}, user, host, localPort)
 		return
 	}
 
@@ -620,13 +654,13 @@ func connectWorker(user, host, password string, auto bool, isRetry bool) {
 		}
 	}(client)
 
-	sendConnectResult(Response{Status: "ok"}, user, host)
+	sendConnectResult(Response{Status: "ok"}, user, host, localPort)
 }
 
 func triggerAutoReconnectLoop() {
 	mu.Lock()
 	should := autoReconnect && !manualStop && !isRunning
-	u, h, p := lastUser, lastHost, lastPass
+	u, h, pt, p := lastUser, lastHost, lastPort, lastPass
 	mu.Unlock()
 
 	if !should || u == "" || h == "" || p == "" {
@@ -639,7 +673,7 @@ func triggerAutoReconnectLoop() {
 		stillShould := autoReconnect && !manualStop && !isRunning
 		mu.Unlock()
 		if stillShould {
-			connectWorker(u, h, p, true, true)
+			connectWorker(u, h, pt, p, true, true)
 		}
 	}()
 }
@@ -650,10 +684,10 @@ func main() {
 	appWindow = w
 
 	w.SetTitle("SSH SOCKS5 Tunnel")
-	w.SetSize(350, 440, webview.HintFixed)
+	w.SetSize(WinWidth, WinHeight, webview.HintFixed)
 
 	hwnd := uintptr(w.Window())
-	applyFramelessRounded(hwnd)
+	applyPureRoundedWindow(hwnd, WinWidth, WinHeight, CornerRad)
 
 	_ = w.Bind("goGetConfig", func() Config {
 		cfg := getConfig()
@@ -668,11 +702,11 @@ func main() {
 		autoReconnect = enabled
 		mu.Unlock()
 		cfg := getConfig()
-		saveConfig(cfg.Username, cfg.Host, cfg.Password, enabled)
+		saveConfig(cfg.Username, cfg.Host, cfg.LocalPort, cfg.Password, enabled)
 	})
 
-	_ = w.Bind("goStartConnect", func(user, host, password string, auto bool) bool {
-		go connectWorker(user, host, password, auto, false)
+	_ = w.Bind("goStartConnect", func(user, host, localPort, password string, auto bool) bool {
+		go connectWorker(user, host, localPort, password, auto, false)
 		return true
 	})
 
