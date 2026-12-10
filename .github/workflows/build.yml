@@ -1,0 +1,46 @@
+name: Build Native Go & Auto New Release
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout kode
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+
+      - name: Init Go Module & Download Library
+        run: |
+          go mod init sshtunnel
+          go get github.com/webview/webview_go
+          go get golang.org/x/crypto/ssh
+          go get github.com/armon/go-socks5
+          go mod tidy
+
+      - name: Compile menjadi Native EXE
+        env:
+          CGO_ENABLED: 1
+        run: |
+          go build -ldflags="-H windowsgui -s -w" -o SSHTunnel.exe main.go
+
+      - name: Publish ke New Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v2.0.${{ github.run_number }}
+          name: SSHTunnel Native v2.0.${{ github.run_number }}
+          body: |
+            ### Pembaruan Rilis Ini:
+            ${{ github.event.head_commit.message }}
+          make_latest: true
+          files: SSHTunnel.exe
