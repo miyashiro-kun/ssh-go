@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net"
 	"os"
 	"strings"
@@ -31,11 +30,11 @@ type Response struct {
 }
 
 var (
-	mu         sync.Mutex
-	sshClient  *ssh.Client
-	listener   net.Listener
-	isRunning  bool
-	appWindow  webview.WebView
+	mu        sync.Mutex
+	sshClient *ssh.Client
+	listener  net.Listener
+	isRunning bool
+	appWindow webview.WebView
 )
 
 const htmlUI = `<!DOCTYPE html>
@@ -46,563 +45,146 @@ const htmlUI = `<!DOCTYPE html>
 <title>SSH Tunnel</title>
 <style>
   :root {
-    --md-primary: #2563eb;
-    --md-primary-hover: #1d4ed8;
-    --md-surface: #ffffff;
-    --md-bg: #f1f5f9;
-    --md-text: #0f172a;
-    --md-text-muted: #64748b;
-    --md-success: #10b981;
-    --md-danger: #ef4444;
-    --md-border: #cbd5e1;
+    --primary: #2563eb; --primary-h: #1d4ed8; --surface: #ffffff;
+    --bg: #f1f5f9; --text: #0f172a; --muted: #64748b;
+    --success: #10b981; --danger: #ef4444; --border: #cbd5e1;
   }
-
-  * {
-    box-sizing: border-box;
-    margin: 0;
-    padding: 0;
-    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
-    user-select: none;
-  }
-
-  body {
-    background: var(--md-bg);
-    color: var(--md-text);
-    height: 100vh;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    overflow: hidden;
-  }
-
-  .card {
-    background: var(--md-surface);
-    width: 100%;
-    height: 100%;
-    padding: 28px 26px;
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    position: relative;
-    overflow: hidden;
-  }
-
-  .header {
-    text-align: center;
-    margin-bottom: 24px;
-  }
-
-  .shield-badge {
-    width: 48px;
-    height: 48px;
-    background: #eff6ff;
-    color: var(--md-primary);
-    border-radius: 16px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    margin-bottom: 10px;
-    box-shadow: 0 4px 12px rgba(37, 99, 235, 0.12);
-    transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
-  }
-
-  .shield-badge:hover {
-    transform: scale(1.08) rotate(-4deg);
-  }
-
-  h2 {
-    font-size: 19px;
-    font-weight: 700;
-    letter-spacing: -0.3px;
-  }
-
-  .subtitle {
-    font-size: 12px;
-    color: var(--md-text-muted);
-    margin-top: 2px;
-  }
-
-  .md-field {
-    position: relative;
-    margin-bottom: 18px;
-  }
-
-  .md-field input {
-    width: 100%;
-    padding: 14px 14px;
-    font-size: 14px;
-    border: 1.5px solid var(--md-border);
-    border-radius: 12px;
-    outline: none;
-    background: transparent;
-    color: var(--md-text);
-    transition: border-color 0.2s, box-shadow 0.2s;
-  }
-
-  .md-field input:focus {
-    border-color: var(--md-primary);
-    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
-  }
-
-  .md-field label {
-    position: absolute;
-    left: 12px;
-    top: 50%;
-    transform: translateY(-50%);
-    background: var(--md-surface);
-    padding: 0 6px;
-    color: var(--md-text-muted);
-    font-size: 14px;
-    pointer-events: none;
-    transition: 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-  }
-
-  .md-field input:focus ~ label,
-  .md-field input:not(:placeholder-shown) ~ label {
-    top: 0;
-    font-size: 11px;
-    font-weight: 600;
-    color: var(--md-primary);
-  }
-
-  .md-btn {
-    position: relative;
-    overflow: hidden;
-    width: 100%;
-    padding: 13px;
-    border: none;
-    border-radius: 12px;
-    background: var(--md-primary);
-    color: white;
-    font-size: 14px;
-    font-weight: 600;
-    cursor: pointer;
-    box-shadow: 0 4px 14px rgba(37, 99, 235, 0.3);
-    transition: background 0.2s, transform 0.15s, box-shadow 0.2s;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-  }
-
-  .md-btn:hover {
-    background: var(--md-primary-hover);
-    box-shadow: 0 6px 18px rgba(37, 99, 235, 0.38);
-  }
-
-  .md-btn:active {
-    transform: scale(0.98);
-  }
-
-  .md-btn:disabled {
-    background: #94a3b8;
-    box-shadow: none;
-    cursor: not-allowed;
-  }
-
-  .md-btn.danger {
-    background: #fee2e2;
-    color: var(--md-danger);
-    box-shadow: none;
-  }
-
-  .md-btn.danger:hover {
-    background: #fecaca;
-  }
-
-  span.ripple {
-    position: absolute;
-    border-radius: 50%;
-    transform: scale(0);
-    animation: ripple-anim 0.6s linear;
-    background-color: rgba(255, 255, 255, 0.45);
-    pointer-events: none;
-  }
-
-  @keyframes ripple-anim {
-    to { transform: scale(4); opacity: 0; }
-  }
-
-  .view {
-    transition: opacity 0.35s ease, transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
-  }
-
-  .view.hidden {
-    opacity: 0;
-    pointer-events: none;
-    position: absolute;
-    transform: translateY(16px) scale(0.97);
-  }
-
-  .connected-view {
-    text-align: center;
-  }
-
-  .pulse-wrapper {
-    position: relative;
-    width: 84px;
-    height: 84px;
-    margin: 0 auto 18px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-
-  .pulse-ring {
-    position: absolute;
-    width: 100%;
-    height: 100%;
-    border-radius: 50%;
-    background: rgba(16, 185, 129, 0.25);
-    animation: pulse-wave 2s infinite cubic-bezier(0.24, 0, 0.38, 1);
-  }
-
-  .pulse-ring:nth-child(2) {
-    animation-delay: 0.7s;
-  }
-
-  @keyframes pulse-wave {
-    0% { transform: scale(0.75); opacity: 0.9; }
-    100% { transform: scale(1.65); opacity: 0; }
-  }
-
-  .check-circle {
-    position: relative;
-    width: 68px;
-    height: 68px;
-    background: var(--md-success);
-    border-radius: 50%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    box-shadow: 0 8px 20px rgba(16, 185, 129, 0.35);
-    z-index: 2;
-  }
-
-  .checkmark-svg {
-    width: 34px;
-    height: 34px;
-    stroke: white;
-    stroke-width: 3.5;
-    stroke-linecap: round;
-    stroke-linejoin: round;
-    fill: none;
-  }
-
-  .checkmark-path {
-    stroke-dasharray: 48;
-    stroke-dashoffset: 48;
-  }
-
-  .animate-check .checkmark-path {
-    animation: draw-check 0.5s 0.15s cubic-bezier(0.65, 0, 0.45, 1) forwards;
-  }
-
-  @keyframes draw-check {
-    to { stroke-dashoffset: 0; }
-  }
-
-  .status-title {
-    font-size: 20px;
-    font-weight: 700;
-    color: var(--md-success);
-    margin-bottom: 4px;
-  }
-
-  .pill-info {
-    display: inline-block;
-    background: #f1f5f9;
-    padding: 6px 12px;
-    border-radius: 20px;
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--md-text-muted);
-    margin-bottom: 24px;
-  }
-
-  .modal-backdrop {
-    position: fixed;
-    inset: 0;
-    background: rgba(15, 23, 42, 0.45);
-    backdrop-filter: blur(4px);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity 0.25s ease;
-    z-index: 50;
-    padding: 20px;
-  }
-
-  .modal-backdrop.active {
-    opacity: 1;
-    pointer-events: auto;
-  }
-
-  .modal-dialog {
-    background: var(--md-surface);
-    width: 100%;
-    max-width: 290px;
-    border-radius: 20px;
-    padding: 22px;
-    box-shadow: 0 20px 35px rgba(0, 0, 0, 0.2);
-    transform: scale(0.88) translateY(10px);
-    transition: transform 0.28s cubic-bezier(0.34, 1.56, 0.64, 1);
-  }
-
-  .modal-backdrop.active .modal-dialog {
-    transform: scale(1) translateY(0);
-  }
-
-  .modal-title {
-    font-size: 16px;
-    font-weight: 700;
-    margin-bottom: 6px;
-  }
-
-  .modal-desc {
-    font-size: 12.5px;
-    color: var(--md-text-muted);
-    margin-bottom: 16px;
-    line-height: 1.4;
-  }
-
-  .modal-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
-    margin-top: 8px;
-  }
-
-  .btn-text {
-    background: transparent;
-    border: none;
-    padding: 8px 14px;
-    border-radius: 10px;
-    font-size: 13px;
-    font-weight: 600;
-    color: var(--md-text-muted);
-    cursor: pointer;
-  }
-
-  .btn-text:hover {
-    background: #f1f5f9;
-  }
-
-  .btn-small {
-    padding: 8px 16px;
-    width: auto;
-    font-size: 13px;
-    border-radius: 10px;
-  }
-
-  .spinner {
-    width: 16px;
-    height: 16px;
-    border: 2.5px solid rgba(255,255,255,0.35);
-    border-top-color: white;
-    border-radius: 50%;
-    animation: spin 0.7s linear infinite;
-  }
-
-  @keyframes spin {
-    to { transform: rotate(360deg); }
-  }
-
-  .snackbar {
-    position: fixed;
-    bottom: 14px;
-    left: 50%;
-    transform: translateX(-50%) translateY(60px);
-    background: #1e293b;
-    color: white;
-    padding: 10px 16px;
-    border-radius: 10px;
-    font-size: 12px;
-    font-weight: 500;
-    box-shadow: 0 8px 20px rgba(0,0,0,0.2);
-    transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
-    z-index: 100;
-    white-space: nowrap;
-    max-width: 90%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .snackbar.show {
-    transform: translateX(-50%) translateY(0);
-  }
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', system-ui, sans-serif; user-select: none; }
+  body { background: var(--bg); color: var(--text); height: 100vh; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+  .card { background: var(--surface); width: 100%; height: 100%; padding: 28px 26px; display: flex; flex-direction: column; justify-content: center; position: relative; }
+  .header { text-align: center; margin-bottom: 24px; }
+  .badge { width: 48px; height: 48px; background: #eff6ff; color: var(--primary); border-radius: 16px; display: inline-flex; align-items: center; justify-content: center; margin-bottom: 10px; box-shadow: 0 4px 12px rgba(37,99,235,0.12); transition: transform 0.3s cubic-bezier(0.34,1.56,0.64,1); }
+  .badge:hover { transform: scale(1.08) rotate(-4deg); }
+  h2 { font-size: 19px; font-weight: 700; }
+  .sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .field { position: relative; margin-bottom: 18px; }
+  .field input { width: 100%; padding: 14px; font-size: 14px; border: 1.5px solid var(--border); border-radius: 12px; outline: none; background: transparent; color: var(--text); transition: 0.2s; }
+  .field input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(37,99,235,0.15); }
+  .field label { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); background: var(--surface); padding: 0 6px; color: var(--muted); font-size: 14px; pointer-events: none; transition: 0.2s; }
+  .field input:focus ~ label, .field input:not(:placeholder-shown) ~ label { top: 0; font-size: 11px; font-weight: 600; color: var(--primary); }
+  .btn { position: relative; overflow: hidden; width: 100%; padding: 13px; border: none; border-radius: 12px; background: var(--primary); color: #fff; font-size: 14px; font-weight: 600; cursor: pointer; box-shadow: 0 4px 14px rgba(37,99,235,0.3); transition: 0.2s; display: flex; align-items: center; justify-content: center; gap: 8px; }
+  .btn:hover { background: var(--primary-h); }
+  .btn:active { transform: scale(0.98); }
+  .btn:disabled { background: #94a3b8; box-shadow: none; cursor: not-allowed; }
+  .btn.danger { background: #fee2e2; color: var(--danger); box-shadow: none; }
+  .btn.danger:hover { background: #fecaca; }
+  span.ripple { position: absolute; border-radius: 50%; transform: scale(0); animation: ripple 0.6s linear; background: rgba(255,255,255,0.45); pointer-events: none; }
+  @keyframes ripple { to { transform: scale(4); opacity: 0; } }
+  .view { transition: opacity 0.35s ease, transform 0.35s cubic-bezier(0.22,1,0.36,1); }
+  .view.hidden { opacity: 0; pointer-events: none; position: absolute; transform: translateY(16px) scale(0.97); }
+  .conn-view { text-align: center; }
+  .pulse-box { position: relative; width: 84px; height: 84px; margin: 0 auto 18px; display: flex; align-items: center; justify-content: center; }
+  .ring { position: absolute; width: 100%; height: 100%; border-radius: 50%; background: rgba(16,185,129,0.25); animation: pulse 2s infinite; }
+  .ring:nth-child(2) { animation-delay: 0.7s; }
+  @keyframes pulse { 0% { transform: scale(0.75); opacity: 0.9; } 100% { transform: scale(1.65); opacity: 0; } }
+  .check-circle { position: relative; width: 68px; height: 68px; background: var(--success); border-radius: 50%; display: flex; align-items: center; justify-content: center; box-shadow: 0 8px 20px rgba(16,185,129,0.35); z-index: 2; }
+  .check-svg { width: 34px; height: 34px; stroke: #fff; stroke-width: 3.5; stroke-linecap: round; stroke-linejoin: round; fill: none; }
+  .check-path { stroke-dasharray: 48; stroke-dashoffset: 48; }
+  .animate-check .check-path { animation: draw 0.5s 0.15s forwards; }
+  @keyframes draw { to { stroke-dashoffset: 0; } }
+  .status-title { font-size: 20px; font-weight: 700; color: var(--success); margin-bottom: 4px; }
+  .pill { display: inline-block; background: #f1f5f9; padding: 6px 12px; border-radius: 20px; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 24px; }
+  .backdrop { position: fixed; inset: 0; background: rgba(15,23,42,0.45); backdrop-filter: blur(4px); display: flex; align-items: center; justify-content: center; opacity: 0; pointer-events: none; transition: 0.25s; z-index: 50; padding: 20px; }
+  .backdrop.active { opacity: 1; pointer-events: auto; }
+  .dialog { background: var(--surface); width: 100%; max-width: 290px; border-radius: 20px; padding: 22px; box-shadow: 0 20px 35px rgba(0,0,0,0.2); transform: scale(0.88) translateY(10px); transition: 0.28s cubic-bezier(0.34,1.56,0.64,1); }
+  .backdrop.active .dialog { transform: scale(1) translateY(0); }
+  .m-title { font-size: 16px; font-weight: 700; margin-bottom: 6px; }
+  .m-desc { font-size: 12.5px; color: var(--muted); margin-bottom: 16px; }
+  .m-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+  .btn-text { background: transparent; border: none; padding: 8px 14px; border-radius: 10px; font-size: 13px; font-weight: 600; color: var(--muted); cursor: pointer; }
+  .btn-text:hover { background: #f1f5f9; }
+  .btn-sm { padding: 8px 16px; width: auto; font-size: 13px; border-radius: 10px; }
+  .spinner { width: 16px; height: 16px; border: 2.5px solid rgba(255,255,255,0.35); border-top-color: #fff; border-radius: 50%; animation: spin 0.7s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .toast { position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%) translateY(60px); background: #1e293b; color: #fff; padding: 10px 16px; border-radius: 10px; font-size: 12px; box-shadow: 0 8px 20px rgba(0,0,0,0.2); transition: 0.3s cubic-bezier(0.34,1.56,0.64,1); z-index: 100; max-width: 90%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .toast.show { transform: translateX(-50%) translateY(0); }
 </style>
 </head>
 <body>
-
 <div class="card">
-  <div id="view-input" class="view">
+  <div id="v-in" class="view">
     <div class="header">
-      <div class="shield-badge">
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
-        </svg>
-      </div>
+      <div class="badge"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></div>
       <h2>SSH SOCKS5 Tunnel</h2>
-      <div class="subtitle">Native Go • 127.0.0.1:1080</div>
+      <div class="sub">Native Go • 127.0.0.1:1080</div>
     </div>
-
-    <div class="md-field">
-      <input type="text" id="username" placeholder=" " autocomplete="off" />
-      <label for="username">Username</label>
-    </div>
-
-    <div class="md-field">
-      <input type="text" id="host" placeholder=" " autocomplete="off" />
-      <label for="host">Host / IP Server</label>
-    </div>
-
-    <button id="btn-connect" class="md-btn" onclick="openPasswordModal()">
-      <span>Connect</span>
-    </button>
+    <div class="field"><input type="text" id="user" placeholder=" " autocomplete="off"><label>Username</label></div>
+    <div class="field"><input type="text" id="host" placeholder=" " autocomplete="off"><label>Host / IP Server</label></div>
+    <button id="btn-conn" class="btn" onclick="openModal()"><span>Connect</span></button>
   </div>
-
-  <div id="view-connected" class="view connected-view hidden">
-    <div class="pulse-wrapper" id="pulse-box">
-      <div class="pulse-ring"></div>
-      <div class="pulse-ring"></div>
-      <div class="check-circle">
-        <svg class="checkmark-svg" viewBox="0 0 36 36">
-          <path class="checkmark-path" d="M8 18.5 L15 25.5 L28 11.5" />
-        </svg>
-      </div>
+  <div id="v-ok" class="view conn-view hidden">
+    <div class="pulse-box" id="p-box">
+      <div class="ring"></div><div class="ring"></div>
+      <div class="check-circle"><svg class="check-svg" viewBox="0 0 36 36"><path class="check-path" d="M8 18.5 L15 25.5 L28 11.5"/></svg></div>
     </div>
-
     <div class="status-title">Terkoneksi</div>
-    <div class="pill-info" id="conn-detail">user@host • :1080</div>
-
-    <button class="md-btn danger" onclick="disconnectSSH()">
-      Putuskan Koneksi
-    </button>
+    <div class="pill" id="detail">user@host • :1080</div>
+    <button class="btn danger" onclick="doDisconnect()">Putuskan Koneksi</button>
   </div>
 </div>
-
-<div id="modal-password" class="modal-backdrop">
-  <div class="modal-dialog">
-    <div class="modal-title">Autentikasi SSH</div>
-    <div class="modal-desc" id="modal-target">Masukkan password server</div>
-    <div class="md-field" style="margin-bottom: 10px;">
-      <input type="password" id="password-input" placeholder=" " onkeydown="if(event.key==='Enter') submitConnect()" />
-      <label for="password-input">Password</label>
-    </div>
-    <div class="modal-actions">
-      <button class="btn-text" onclick="closePasswordModal()">Batal</button>
-      <button class="md-btn btn-small" onclick="submitConnect()">Masuk</button>
+<div id="modal" class="backdrop">
+  <div class="dialog">
+    <div class="m-title">Autentikasi SSH</div>
+    <div class="m-desc" id="m-target">Masukkan password</div>
+    <div class="field" style="margin-bottom:10px"><input type="password" id="pass" placeholder=" " onkeydown="if(event.key==='Enter')doConnect()"><label>Password</label></div>
+    <div class="m-actions">
+      <button class="btn-text" onclick="closeModal()">Batal</button>
+      <button class="btn btn-sm" onclick="doConnect()">Masuk</button>
     </div>
   </div>
 </div>
-
-<div id="snackbar" class="snackbar">Pesan notifikasi</div>
-
+<div id="toast" class="toast"></div>
 <script>
-  document.querySelectorAll('.md-btn').forEach(btn => {
-    btn.addEventListener('click', function(e) {
-      const circle = document.createElement('span');
-      const diameter = Math.max(this.clientWidth, this.clientHeight);
-      const radius = diameter / 2;
-      const rect = this.getBoundingClientRect();
-      circle.style.width = circle.style.height = diameter + 'px';
-      circle.style.left = (e.clientX - rect.left - radius) + 'px';
-      circle.style.top = (e.clientY - rect.top - radius) + 'px';
-      circle.classList.add('ripple');
-      const old = this.querySelector('.ripple');
-      if (old) old.remove();
-      this.appendChild(circle);
-    });
-  });
-
+  document.querySelectorAll('.btn').forEach(b => b.addEventListener('click', e => {
+    const c = document.createElement('span'), d = Math.max(b.clientWidth, b.clientHeight), r = b.getBoundingClientRect();
+    c.style.width = c.style.height = d + 'px'; c.style.left = (e.clientX - r.left - d/2) + 'px'; c.style.top = (e.clientY - r.top - d/2) + 'px';
+    c.className = 'ripple'; const o = b.querySelector('.ripple'); if (o) o.remove(); b.appendChild(c);
+  }));
   window.addEventListener('DOMContentLoaded', async () => {
     if (window.goGetConfig) {
-      const cfg = await window.goGetConfig();
-      if (cfg.username) document.getElementById('username').value = cfg.username;
-      if (cfg.host) document.getElementById('host').value = cfg.host;
+      const c = await window.goGetConfig();
+      if (c.username) document.getElementById('user').value = c.username;
+      if (c.host) document.getElementById('host').value = c.host;
     }
   });
-
-  function showToast(msg) {
-    const sb = document.getElementById('snackbar');
-    sb.textContent = msg;
-    sb.classList.add('show');
-    setTimeout(() => sb.classList.remove('show'), 3200);
+  function toast(m) {
+    const t = document.getElementById('toast'); t.textContent = m; t.classList.add('show');
+    setTimeout(() => t.classList.remove('show'), 3200);
   }
-
-  function openPasswordModal() {
-    const user = document.getElementById('username').value.trim();
-    const host = document.getElementById('host').value.trim();
-    if (!user || !host) {
-      showToast("Username dan Host wajib diisi!");
-      return;
-    }
-    document.getElementById('modal-target').textContent = "Password untuk " + user + "@" + host;
-    const passInput = document.getElementById('password-input');
-    passInput.value = "";
-    document.getElementById('modal-password').classList.add('active');
-    setTimeout(() => passInput.focus(), 150);
+  function openModal() {
+    const u = document.getElementById('user').value.trim(), h = document.getElementById('host').value.trim();
+    if (!u || !h) return toast("Username dan Host wajib diisi!");
+    document.getElementById('m-target').textContent = "Password untuk " + u + "@" + h;
+    const p = document.getElementById('pass'); p.value = "";
+    document.getElementById('modal').classList.add('active');
+    setTimeout(() => p.focus(), 150);
   }
-
-  function closePasswordModal() {
-    document.getElementById('modal-password').classList.remove('active');
+  function closeModal() { document.getElementById('modal').classList.remove('active'); }
+  function setLoad(l) {
+    const b = document.getElementById('btn-conn'); b.disabled = l;
+    b.innerHTML = l ? '<div class="spinner"></div><span>Menghubungkan...</span>' : '<span>Connect</span>';
   }
-
-  async function submitConnect() {
-    const user = document.getElementById('username').value.trim();
-    const host = document.getElementById('host').value.trim();
-    const pass = document.getElementById('password-input').value;
-
-    closePasswordModal();
-    setLoading(true);
-
-    const res = await window.goConnectSSH(user, host, pass);
-    setLoading(false);
-
+  function doConnect() {
+    const u = document.getElementById('user').value.trim(), h = document.getElementById('host').value.trim(), p = document.getElementById('pass').value;
+    closeModal(); setLoad(true);
+    window.goStartConnect(u, h, p);
+  }
+  window.onConnectResult = (res, u, h) => {
+    setLoad(false);
     if (res.status === "ok") {
-      switchToConnected(user, host);
-    } else {
-      showToast(res.message || "Gagal terhubung");
-    }
-  }
-
-  function setLoading(isLoading) {
-    const btn = document.getElementById('btn-connect');
-    btn.disabled = isLoading;
-    btn.innerHTML = isLoading
-      ? '<div class="spinner"></div><span>Menghubungkan...</span>'
-      : '<span>Connect</span>';
-  }
-
-  function switchToConnected(user, host) {
-    document.getElementById('conn-detail').textContent = user + "@" + host + " • 127.0.0.1:1080";
-    document.getElementById('view-input').classList.add('hidden');
-    document.getElementById('view-connected').classList.remove('hidden');
-
-    const pulseBox = document.getElementById('pulse-box');
-    pulseBox.classList.remove('animate-check');
-    void pulseBox.offsetWidth;
-    pulseBox.classList.add('animate-check');
-  }
-
-  function switchToInput(reason) {
-    document.getElementById('view-connected').classList.add('hidden');
-    document.getElementById('view-input').classList.remove('hidden');
-    setLoading(false);
-    if (reason) showToast(reason);
-  }
-
-  async function disconnectSSH() {
-    await window.goDisconnectSSH();
-    switchToInput("Koneksi diputuskan");
-  }
-
-  window.onUnexpectedDisconnect = function(reason) {
-    switchToInput(reason);
+      document.getElementById('detail').textContent = u + "@" + h + " • 127.0.0.1:1080";
+      document.getElementById('v-in').classList.add('hidden');
+      document.getElementById('v-ok').classList.remove('hidden');
+      const pb = document.getElementById('p-box'); pb.classList.remove('animate-check'); void pb.offsetWidth; pb.classList.add('animate-check');
+    } else toast(res.message || "Gagal terhubung");
   };
+  function toInput(r) {
+    document.getElementById('v-ok').classList.add('hidden');
+    document.getElementById('v-in').classList.remove('hidden');
+    setLoad(false); if (r) toast(r);
+  }
+  function doDisconnect() { window.goDisconnectSSH(); toInput("Koneksi diputuskan"); }
+  window.onUnexpectedDisconnect = r => toInput(r);
 </script>
 </body>
 </html>`
@@ -636,7 +218,20 @@ func cleanup() {
 	}
 }
 
-func connectSSH(user, host, password string) Response {
+func sendConnectResult(res Response, user, host string) {
+	if appWindow == nil {
+		return
+	}
+	resJSON, _ := json.Marshal(res)
+	userJSON, _ := json.Marshal(user)
+	hostJSON, _ := json.Marshal(host)
+	script := "window.onConnectResult(" + string(resJSON) + "," + string(userJSON) + "," + string(hostJSON) + ")"
+	appWindow.Dispatch(func() {
+		appWindow.Eval(script)
+	})
+}
+
+func connectWorker(user, host, password string) {
 	saveConfig(user, host)
 	cleanup()
 
@@ -650,16 +245,16 @@ func connectSSH(user, host, password string) Response {
 		Auth: []ssh.AuthMethod{
 			ssh.Password(password),
 		},
-		HostKeyCallback: ssh.InsecureIgnoreHostKey(), // Otomatis 'yes' saat pertama kali konek
+		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
 		Timeout:         10 * time.Second,
 	}
 
 	client, err := ssh.Dial("tcp", target, sshCfg)
 	if err != nil {
-		return Response{Status: "error", Message: "Gagal: " + err.Error()}
+		sendConnectResult(Response{Status: "error", Message: "Gagal: " + err.Error()}, user, host)
+		return
 	}
 
-	// Buat server SOCKS5 yang mem-forward koneksi lewat SSH
 	socksConf := &socks5.Config{
 		Dial: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			return client.Dial(network, addr)
@@ -668,13 +263,15 @@ func connectSSH(user, host, password string) Response {
 	server, err := socks5.New(socksConf)
 	if err != nil {
 		_ = client.Close()
-		return Response{Status: "error", Message: "Gagal init SOCKS5: " + err.Error()}
+		sendConnectResult(Response{Status: "error", Message: "Gagal init SOCKS5: " + err.Error()}, user, host)
+		return
 	}
 
 	ln, err := net.Listen("tcp", "127.0.0.1:"+SocksPort)
 	if err != nil {
 		_ = client.Close()
-		return Response{Status: "error", Message: "Port 1080 sedang dipakai!"}
+		sendConnectResult(Response{Status: "error", Message: "Port 1080 sedang dipakai!"}, user, host)
+		return
 	}
 
 	mu.Lock()
@@ -683,12 +280,10 @@ func connectSSH(user, host, password string) Response {
 	isRunning = true
 	mu.Unlock()
 
-	// Jalankan SOCKS5 listener di background
 	go func() {
 		_ = server.Serve(ln)
 	}()
 
-	// Keepalive & pantau jika koneksi putus mendadak
 	go func(c *ssh.Client) {
 		ticker := time.NewTicker(10 * time.Second)
 		defer ticker.Stop()
@@ -712,7 +307,7 @@ func connectSSH(user, host, password string) Response {
 		}
 	}(client)
 
-	return Response{Status: "ok"}
+	sendConnectResult(Response{Status: "ok"}, user, host)
 }
 
 func main() {
@@ -727,12 +322,13 @@ func main() {
 		return getConfig()
 	})
 
-	_ = w.Bind("goConnectSSH", func(user, host, password string) Response {
-		return connectSSH(user, host, password)
+	_ = w.Bind("goStartConnect", func(user, host, password string) bool {
+		go connectWorker(user, host, password)
+		return true
 	})
 
 	_ = w.Bind("goDisconnectSSH", func() bool {
-		cleanup()
+		go cleanup()
 		return true
 	})
 
