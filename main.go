@@ -329,8 +329,82 @@ const htmlUI = `<!DOCTYPE html>
   span.ripple { position: absolute; border-radius: 50%; transform: scale(0); animation: ripple 0.6s linear; background: rgba(255,255,255,0.45); pointer-events: none; }
   @keyframes ripple { to { transform: scale(4); opacity: 0; } }
 
-  .view { width: 100%; position: relative; z-index: 10; transition: opacity 0.35s ease, transform 0.35s cubic-bezier(0.22,1,0.36,1); }
-  .view.hidden { opacity: 0; pointer-events: none; position: absolute; left: 24px; right: 24px; width: auto; transform: translateY(16px) scale(0.97); }
+  /* 3D STAGE & TRANSISI HALAMAN (CUBE / STACK / BOOK FLIP) */
+  .stage-3d {
+    position: relative;
+    width: 100%;
+    perspective: 980px;
+    z-index: 10;
+  }
+  .view {
+    width: 100%;
+    backface-visibility: hidden;
+    -webkit-backface-visibility: hidden;
+    transform-style: preserve-3d;
+    will-change: transform, opacity;
+    transition: transform 0.56s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.42s ease;
+  }
+  .view.hidden {
+    opacity: 0;
+    pointer-events: none;
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+  }
+
+  /* Mode 1: CUBE (3D RotateY) */
+  .card[data-trans="cube"] .view:not(.hidden) { transform: rotateY(0deg) scale(1); }
+  .card[data-trans="cube"] #v-in.hidden { transform: translateX(-42%) rotateY(-72deg) scale(0.92); transform-origin: right center; }
+  .card[data-trans="cube"] #v-ok.hidden { transform: translateX(42%) rotateY(72deg) scale(0.92); transform-origin: left center; }
+
+  /* Mode 2: STACK (Depth Stack Slide) */
+  .card[data-trans="stack"] .view:not(.hidden) { transform: translateY(0) scale(1); }
+  .card[data-trans="stack"] #v-in.hidden { transform: translateY(-28px) scale(0.9); }
+  .card[data-trans="stack"] #v-ok.hidden { transform: translateY(42px) scale(0.94); }
+
+  /* Mode 3: BOOK FLIP (Lipatan Buku dari Sisi Kiri) */
+  .card[data-trans="flip"] .view:not(.hidden) { transform: rotateY(0deg); }
+  .card[data-trans="flip"] #v-in.hidden { transform: rotateY(-95deg); transform-origin: left center; }
+  .card[data-trans="flip"] #v-ok.hidden { transform: rotateY(95deg); transform-origin: left center; }
+
+  /* Selector Transisi Kecil di Bawah Form Input */
+  .trans-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: 10px;
+    padding-top: 8px;
+    border-top: 1px dashed #e2e8f0;
+    width: 100%;
+    gap: 8px;
+  }
+  .trans-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .trans-pills {
+    display: flex;
+    gap: 4px;
+  }
+  .t-pill {
+    border: 1px solid #cbd5e1;
+    background: #f8fafc;
+    color: var(--muted);
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 3px 8px;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: 0.18s;
+  }
+  .t-pill.active {
+    background: #eff6ff;
+    color: var(--primary);
+    border-color: var(--primary);
+  }
+
   .conn-view { text-align: center; }
   .pulse-box { position: relative; width: 72px; height: 72px; margin: 0 auto 10px; display: flex; align-items: center; justify-content: center; cursor: pointer; }
   .ring { position: absolute; width: 100%; height: 100%; border-radius: 50%; background: rgba(16,185,129,0.25); animation: pulse 2s infinite; pointer-events: none; }
@@ -490,7 +564,7 @@ const htmlUI = `<!DOCTYPE html>
 </style>
 </head>
 <body>
-<div class="card">
+<div class="card" id="main-card" data-trans="cube">
   <!-- 3D WIREFRAME GLOBE BACKGROUND -->
   <canvas id="globe-bg"></canvas>
 
@@ -513,70 +587,82 @@ const htmlUI = `<!DOCTYPE html>
   <!-- TOP TOAST ALERT -->
   <div id="toast" class="toast"></div>
 
-  <!-- VIEW 1: INPUT -->
-  <div id="v-in" class="view">
-    <div class="header">
-      <div class="badge"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></div>
-      <h2>SSH SOCKS5 Tunnel</h2>
-      <div class="sub" id="sub-port">127.0.0.1:1080</div>
-    </div>
-    <div class="field"><input type="text" id="user" placeholder=" " autocomplete="off"><label>Username</label></div>
-    <div class="field"><input type="text" id="host" placeholder=" " autocomplete="off"><label>Host / IP Server</label></div>
-    <div class="field always-float">
-      <input type="text" id="local-port" inputmode="numeric" placeholder="1080" autocomplete="off" oninput="updateSubtitlePort()">
-      <label>Port Lokal (Default 1080)</label>
-    </div>
-
-    <div class="action-row">
-      <button id="btn-conn" class="btn" onclick="handleConnectClick()"><span>Connect</span></button>
-      <div id="auto-toggle" class="auto-pill" onclick="toggleAuto()" title="Otomatis konek ulang jika terputus">
-        <span class="auto-label">AUTO</span>
-        <div class="md-switch"></div>
+  <!-- 3D STAGE -->
+  <div class="stage-3d">
+    <!-- VIEW 1: INPUT -->
+    <div id="v-in" class="view">
+      <div class="header">
+        <div class="badge"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></div>
+        <h2>SSH SOCKS5 Tunnel</h2>
+        <div class="sub" id="sub-port">127.0.0.1:1080</div>
       </div>
-    </div>
-
-    <div class="edit-pass-link">
-      <span onclick="openModal(true)">Ubah Password Tersimpan</span>
-    </div>
-  </div>
-
-  <!-- VIEW 2: CONNECTED -->
-  <div id="v-ok" class="view conn-view hidden">
-    <div class="pulse-box" id="p-box">
-      <div class="ring"></div><div class="ring"></div>
-      <div class="check-circle"><svg class="check-svg" viewBox="0 0 36 36"><path class="check-path" d="M8 18.5 L15 25.5 L28 11.5"/></svg></div>
-    </div>
-    <div class="status-title">Terkoneksi</div>
-    <div class="pill" id="detail">user@host • 127.0.0.1:1080</div>
-
-    <!-- IP LOCATION SERVER SSH -->
-    <div class="loc-row">
-      <div class="loc-pill" id="server-loc">
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
-        <span id="loc-text">Mendeteksi lokasi...</span>
+      <div class="field"><input type="text" id="user" placeholder=" " autocomplete="off"><label>Username</label></div>
+      <div class="field"><input type="text" id="host" placeholder=" " autocomplete="off"><label>Host / IP Server</label></div>
+      <div class="field always-float">
+        <input type="text" id="local-port" inputmode="numeric" placeholder="1080" autocomplete="off" oninput="updateSubtitlePort()">
+        <label>Port Lokal (Default 1080)</label>
       </div>
-    </div>
 
-    <div><span class="auto-badge" id="auto-status-badge">Auto-Reconnect: Aktif</span></div>
-
-    <!-- LINE CHART UPLOAD & DOWNLOAD SPEED -->
-    <div class="traffic-card">
-      <div class="traffic-header">
-        <div class="speed-item">
-          <span class="line-legend-solid"></span>
-          <span class="speed-label">DL</span>
-          <span id="dl-val">0 B/s</span>
-        </div>
-        <div class="speed-item">
-          <span class="line-legend-dash"></span>
-          <span class="speed-label">UL</span>
-          <span id="ul-val">0 B/s</span>
+      <div class="action-row">
+        <button id="btn-conn" class="btn" onclick="handleConnectClick()"><span>Connect</span></button>
+        <div id="auto-toggle" class="auto-pill" onclick="toggleAuto()" title="Otomatis konek ulang jika terputus">
+          <span class="auto-label">AUTO</span>
+          <div class="md-switch"></div>
         </div>
       </div>
-      <canvas id="speed-canvas"></canvas>
+
+      <div class="edit-pass-link">
+        <span onclick="openModal(true)">Ubah Password Tersimpan</span>
+      </div>
+
+      <div class="trans-bar">
+        <span class="trans-label">Transisi</span>
+        <div class="trans-pills">
+          <button type="button" class="t-pill active" data-mode="cube" onclick="setTransitionMode('cube')">Cube</button>
+          <button type="button" class="t-pill" data-mode="stack" onclick="setTransitionMode('stack')">Stack</button>
+          <button type="button" class="t-pill" data-mode="flip" onclick="setTransitionMode('flip')">Book Flip</button>
+        </div>
+      </div>
     </div>
 
-    <button class="btn danger" onclick="doDisconnect()">Putuskan Koneksi</button>
+    <!-- VIEW 2: CONNECTED -->
+    <div id="v-ok" class="view conn-view hidden">
+      <div class="pulse-box" id="p-box">
+        <div class="ring"></div><div class="ring"></div>
+        <div class="check-circle"><svg class="check-svg" viewBox="0 0 36 36"><path class="check-path" d="M8 18.5 L15 25.5 L28 11.5"/></svg></div>
+      </div>
+      <div class="status-title">Terkoneksi</div>
+      <div class="pill" id="detail">user@host • 127.0.0.1:1080</div>
+
+      <!-- IP LOCATION SERVER SSH -->
+      <div class="loc-row">
+        <div class="loc-pill" id="server-loc">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+          <span id="loc-text">Mendeteksi lokasi...</span>
+        </div>
+      </div>
+
+      <div><span class="auto-badge" id="auto-status-badge">Auto-Reconnect: Aktif</span></div>
+
+      <!-- LINE CHART UPLOAD & DOWNLOAD SPEED -->
+      <div class="traffic-card">
+        <div class="traffic-header">
+          <div class="speed-item">
+            <span class="line-legend-solid"></span>
+            <span class="speed-label">DL</span>
+            <span id="dl-val">0 B/s</span>
+          </div>
+          <div class="speed-item">
+            <span class="line-legend-dash"></span>
+            <span class="speed-label">UL</span>
+            <span id="ul-val">0 B/s</span>
+          </div>
+        </div>
+        <canvas id="speed-canvas"></canvas>
+      </div>
+
+      <button class="btn danger" onclick="doDisconnect()">Putuskan Koneksi</button>
+    </div>
   </div>
 </div>
 
@@ -628,6 +714,15 @@ const htmlUI = `<!DOCTYPE html>
   let toastTimer = null;
   let holdTimer = null;
 
+  function setTransitionMode(mode) {
+    const card = document.getElementById('main-card');
+    if (card) card.setAttribute('data-trans', mode);
+    document.querySelectorAll('.t-pill').forEach(btn => {
+      if (btn.getAttribute('data-mode') === mode) btn.classList.add('active');
+      else btn.classList.remove('active');
+    });
+  }
+
   // ==========================================
   // 1. HIGH-DENSITY SMOOTH 3D WIREFRAME GLOBE
   // ==========================================
@@ -642,44 +737,28 @@ const htmlUI = `<!DOCTYPE html>
   let targetLat = null;
   let pulsePhase = 0;
 
-  // Kontur benua & kepulauan beresolusi tinggi
   const RAW_CONTINENTS = [
-    // Sumatera
     [[5.5,95.3],[4.2,96.2],[2.5,97.8],[0.8,99.0],[-1.5,100.5],[-3.8,102.2],[-5.9,105.7],[-4.5,105.9],[-2.4,104.9],[-0.8,103.5],[1.2,102.1],[3.6,98.9],[5.5,95.3]],
-    // Jawa & Madura
     [[-6.0,105.4],[-6.8,105.3],[-7.4,106.5],[-7.7,108.5],[-8.1,110.5],[-8.4,112.5],[-8.7,114.4],[-7.8,114.4],[-7.6,112.8],[-6.9,112.5],[-6.7,111.0],[-6.9,109.1],[-6.3,108.3],[-6.0,106.8],[-6.0,105.4]],
-    // Bali & Nusa Tenggara
     [[-8.1,114.5],[-8.8,115.2],[-8.4,116.5],[-8.9,117.8],[-8.5,119.8],[-10.2,120.2],[-8.4,122.8],[-10.3,123.6],[-8.6,125.5],[-8.4,121.0],[-8.3,117.5],[-8.1,114.5]],
-    // Kalimantan
     [[4.2,117.6],[2.1,118.0],[0.9,118.9],[-1.2,116.8],[-3.5,116.0],[-3.5,114.5],[-3.0,111.2],[-1.5,109.4],[1.0,109.0],[2.1,111.3],[3.3,113.1],[5.0,115.2],[6.9,116.8],[6.2,117.7],[4.2,117.6]],
-    // Sulawesi
     [[1.4,125.1],[0.5,123.1],[0.4,120.8],[-1.2,119.4],[-3.5,119.0],[-5.5,119.5],[-5.2,120.3],[-3.8,120.3],[-2.6,121.1],[-4.5,122.3],[-3.5,122.6],[-1.8,121.5],[-0.9,123.3],[0.6,124.5],[1.4,125.1]],
-    // Papua
     [[-0.8,131.2],[-2.2,132.3],[-3.4,133.5],[-4.5,136.0],[-6.2,138.4],[-8.4,139.0],[-9.1,141.0],[-8.0,143.5],[-9.5,147.2],[-10.5,150.4],[-8.3,148.2],[-6.5,147.8],[-5.2,145.8],[-3.5,143.6],[-2.6,141.0],[-1.8,138.8],[-2.4,136.4],[-1.5,134.2],[-0.8,131.2]],
-    // Filipina
     [[18.4,121.5],[16.0,120.3],[14.5,120.9],[13.0,121.5],[11.5,122.5],[9.8,123.5],[7.0,125.6],[6.1,125.2],[7.5,122.4],[9.5,125.5],[11.2,125.0],[13.5,123.5],[16.5,122.2],[18.4,121.5]],
-    // Asia Daratan (India, Indochina, Tiongkok, Korea, Siberia)
     [[1.3,103.8],[3.1,101.6],[6.5,100.1],[10.0,98.6],[13.5,100.6],[12.5,102.5],[9.2,105.0],[11.5,109.0],[16.5,107.6],[20.8,106.8],[21.5,109.5],[22.5,114.1],[25.0,119.0],[28.5,121.6],[31.2,121.8],[34.5,120.0],[37.5,122.5],[39.8,119.5],[40.0,124.3],[35.1,129.0],[38.0,128.6],[42.5,130.8],[44.5,136.0],[51.5,140.8],[59.5,143.2],[60.5,163.0],[66.0,170.0],[69.5,178.0],[71.2,150.0],[73.5,115.0],[77.0,104.0],[73.0,80.0],[69.5,60.0],[67.0,44.0],[60.0,30.0],[54.0,38.0],[46.0,39.0],[42.0,42.0],[39.5,26.5],[36.5,35.5],[31.5,34.8],[28.0,34.5],[13.0,43.2],[16.5,53.0],[23.5,58.5],[26.2,56.2],[29.5,48.0],[27.0,51.5],[25.2,60.5],[24.8,67.0],[20.5,72.8],[15.0,74.0],[8.2,77.5],[13.0,80.3],[17.7,83.3],[21.8,88.0],[22.3,91.8],[16.5,94.3],[16.0,97.6],[10.5,99.2],[5.5,103.0],[1.3,103.8]],
-    // Jepang & Taiwan
     [[31.2,130.6],[33.5,130.4],[34.7,135.5],[35.6,139.8],[38.3,141.0],[41.4,140.9],[43.2,145.5],[45.3,141.7],[42.0,140.1],[37.9,139.0],[35.5,135.5],[33.5,133.5],[31.2,130.6]],
     [[22.0,120.8],[23.5,120.1],[25.2,121.6],[23.8,121.6],[22.0,120.8]],
-    // Eropa & Inggris
     [[36.0,-5.6],[38.7,-9.4],[43.3,-8.4],[43.5,-1.8],[47.5,-3.0],[48.6,-4.6],[49.7,-1.5],[51.0,2.0],[53.5,7.2],[57.5,9.8],[55.0,12.5],[58.5,11.2],[60.0,5.2],[63.5,9.5],[68.5,15.5],[71.0,25.8],[69.5,31.5],[66.5,34.0],[64.5,40.5],[60.0,30.2],[55.0,21.0],[54.2,18.6],[54.5,13.5],[56.0,16.0],[63.5,20.5],[65.5,25.0],[60.2,24.8],[59.4,24.7],[54.0,14.2],[51.0,14.5],[47.5,19.0],[45.0,29.5],[41.2,29.0],[40.5,23.5],[37.0,22.5],[39.5,20.0],[42.5,18.5],[45.5,13.7],[43.5,13.6],[40.2,18.4],[38.0,15.6],[40.8,14.2],[43.8,10.2],[43.3,5.3],[41.4,2.1],[37.5,-1.0],[36.0,-5.6]],
     [[50.1,-5.5],[52.0,-5.0],[54.8,-3.5],[57.5,-5.8],[58.6,-3.1],[56.0,-2.7],[53.5,0.1],[51.4,1.3],[50.7,-1.5],[50.1,-5.5]],
-    // Afrika & Madagaskar
     [[35.8,-5.8],[36.8,3.0],[37.2,10.2],[33.0,12.0],[32.0,20.0],[31.3,32.3],[27.5,34.0],[20.0,37.2],[13.0,42.8],[11.8,51.2],[4.5,48.0],[-1.5,41.5],[-6.8,39.3],[-11.0,40.5],[-17.5,37.5],[-24.0,35.5],[-29.8,31.0],[-34.0,25.5],[-34.8,20.0],[-33.0,17.9],[-26.5,15.0],[-17.2,11.8],[-9.0,13.2],[-1.0,9.3],[4.0,9.5],[4.5,6.0],[6.4,3.4],[5.2,-4.0],[4.5,-7.6],[8.5,-13.2],[14.7,-17.5],[21.0,-17.0],[27.5,-13.2],[33.5,-7.6],[35.8,-5.8]],
     [[-12.2,49.3],[-16.0,46.5],[-21.5,43.8],[-25.2,45.2],[-23.5,47.6],[-17.5,49.5],[-12.2,49.3]],
-    // Australia & Selandia Baru
     [[-11.5,131.0],[-14.5,129.0],[-16.5,122.8],[-21.8,114.1],[-27.5,114.1],[-32.0,115.7],[-35.0,117.9],[-33.8,122.0],[-32.0,128.0],[-33.5,134.5],[-35.5,138.5],[-38.5,144.8],[-37.5,149.9],[-33.8,151.2],[-27.5,153.1],[-21.0,149.2],[-16.8,145.7],[-11.0,142.5],[-14.5,141.5],[-17.5,140.8],[-15.5,136.5],[-12.2,136.8],[-11.5,131.0]],
     [[-34.5,172.7],[-37.8,175.0],[-39.2,174.0],[-41.3,174.8],[-38.5,178.0],[-36.8,174.8],[-34.5,172.7]],
     [[-41.0,172.0],[-44.0,168.5],[-46.5,168.3],[-45.8,170.6],[-43.5,172.7],[-41.5,174.0],[-41.0,172.0]],
-    // Amerika Utara
     [[71.0,-156.5],[66.0,-167.0],[60.0,-166.0],[55.0,-162.0],[59.5,-151.5],[60.5,-146.0],[58.0,-136.5],[51.0,-128.0],[48.4,-124.7],[42.0,-124.3],[37.8,-122.5],[34.0,-118.5],[28.0,-114.0],[23.0,-110.0],[27.0,-110.5],[20.5,-105.5],[16.8,-99.9],[14.5,-92.2],[10.5,-85.7],[8.5,-79.5],[9.5,-79.0],[11.0,-83.7],[15.8,-84.5],[18.5,-88.2],[21.5,-87.0],[21.2,-90.3],[18.5,-93.5],[22.2,-97.8],[26.0,-97.2],[29.5,-94.8],[29.2,-89.3],[30.3,-87.0],[25.2,-81.0],[25.8,-80.1],[30.5,-81.4],[35.2,-75.5],[38.5,-75.1],[40.7,-74.0],[41.8,-70.0],[44.5,-67.0],[45.0,-61.5],[47.5,-65.0],[49.5,-64.5],[52.0,-55.8],[58.5,-62.5],[60.5,-64.8],[58.0,-68.5],[62.5,-77.5],[55.0,-79.0],[52.0,-81.5],[57.0,-89.0],[62.0,-92.5],[67.0,-86.0],[71.5,-95.0],[70.0,-115.0],[70.0,-130.0],[70.0,-145.0],[71.0,-156.5]],
-    // Amerika Selatan
     [[11.0,-74.8],[12.2,-71.5],[10.5,-67.0],[10.2,-61.5],[6.8,-58.1],[4.5,-51.5],[0.0,-49.5],[-2.5,-44.2],[-5.2,-35.3],[-10.0,-36.0],[-13.0,-38.5],[-18.5,-39.7],[-22.9,-43.2],[-25.5,-48.5],[-30.0,-50.2],[-34.8,-55.0],[-35.0,-57.5],[-38.5,-58.0],[-42.5,-63.5],[-47.5,-65.8],[-52.0,-68.5],[-54.8,-68.0],[-53.0,-73.5],[-47.0,-75.2],[-41.5,-73.8],[-36.8,-73.1],[-33.0,-71.6],[-27.0,-70.8],[-20.2,-70.1],[-18.0,-70.9],[-14.0,-76.3],[-9.0,-78.6],[-5.0,-81.2],[-2.2,-80.9],[1.5,-78.8],[6.5,-77.4],[8.5,-77.3],[10.4,-75.5],[11.0,-74.8]]
   ];
 
-  // Subdivisi segmen koordinat agar garis benua melengkung halus mengikuti permukaan bola
   function subdivideContour(poly, maxStepDeg = 1.6) {
     const out = [];
     for (let i = 0; i < poly.length; i++) {
@@ -743,7 +822,6 @@ const htmlUI = `<!DOCTYPE html>
     const cy = rect.height * 0.44;
     const radius = Math.min(rect.width, rect.height) * 0.43;
 
-    // 1. Halo atmosfer luar halus
     const halo = ctx.createRadialGradient(cx, cy, radius * 0.75, cx, cy, radius * 1.08);
     halo.addColorStop(0, "rgba(37, 99, 235, 0.02)");
     halo.addColorStop(0.85, "rgba(37, 99, 235, 0.055)");
@@ -753,14 +831,12 @@ const htmlUI = `<!DOCTYPE html>
     ctx.arc(cx, cy, radius * 1.08, 0, Math.PI * 2);
     ctx.fill();
 
-    // 2. Lingkaran tepi bola dunia halus
     ctx.beginPath();
     ctx.arc(cx, cy, radius, 0, Math.PI * 2);
     ctx.strokeStyle = "rgba(148, 163, 184, 0.26)";
     ctx.lineWidth = 1.1;
     ctx.stroke();
 
-    // 3. Garis Lintang (setiap 15 derajat, resolusi 2 derajat agar melengkung mulus)
     for (let lat = -75; lat <= 75; lat += 15) {
       ctx.beginPath();
       let started = false;
@@ -778,7 +854,6 @@ const htmlUI = `<!DOCTYPE html>
       ctx.stroke();
     }
 
-    // 4. Garis Bujur (setiap 15 derajat, resolusi 2 derajat agar melengkung mulus)
     for (let lon = -180; lon < 180; lon += 15) {
       ctx.beginPath();
       let started = false;
@@ -796,7 +871,6 @@ const htmlUI = `<!DOCTYPE html>
       ctx.stroke();
     }
 
-    // 5. Wireframe Benua Halus (High-Density Spherical Curves)
     ctx.lineJoin = "round";
     ctx.lineCap = "round";
     CONTINENTS.forEach((poly) => {
@@ -816,7 +890,6 @@ const htmlUI = `<!DOCTYPE html>
       ctx.stroke();
     });
 
-    // 6. Pin Lokasi Server SSH pada koordinat (pinLat, pinLon)
     if (pinLat !== null && pinLon !== null) {
       const p = project3D(pinLat, pinLon, rotLon, rotLat, radius, cx, cy);
       const isFront = p.z >= 0;
