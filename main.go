@@ -7,7 +7,9 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
+	"unsafe"
 
 	"github.com/armon/go-socks5"
 	webview "github.com/webview/webview_go"
@@ -35,7 +37,57 @@ var (
 	listener  net.Listener
 	isRunning bool
 	appWindow webview.WebView
+
+	user32               = syscall.NewLazyDLL("user32.dll")
+	dwmapi               = syscall.NewLazyDLL("dwmapi.dll")
+	procGetWindowLongW   = user32.NewProc("GetWindowLongW")
+	procSetWindowLongW   = user32.NewProc("SetWindowLongW")
+	procSetWindowPos     = user32.NewProc("SetWindowPos")
+	procReleaseCapture   = user32.NewProc("ReleaseCapture")
+	procSendMessageW     = user32.NewProc("SendMessageW")
+	procDwmSetWindowAttr = dwmapi.NewProc("DwmSetWindowAttribute")
 )
+
+func applyFramelessRounded(hwnd uintptr) {
+	const (
+		GWL_STYLE       = ^uintptr(15) // -16
+		WS_CAPTION      = 0x00C00000
+		WS_THICKFRAME   = 0x00040000
+		WS_POPUP        = 0x80000000
+		SWP_NOMOVE      = 0x0002
+		SWP_NOSIZE      = 0x0001
+		SWP_NOZORDER    = 0x0004
+		SWP_FRAMECHANGE = 0x0020
+		DWMWA_CORNER    = 33
+		DWMWCP_ROUND    = 2
+	)
+
+	style, _, _ := procGetWindowLongW.Call(hwnd, GWL_STYLE)
+	style = (style &^ (WS_CAPTION | WS_THICKFRAME)) | WS_POPUP
+	procSetWindowLongW.Call(hwnd, GWL_STYLE, style)
+
+	cornerPref := uint32(DWMWCP_ROUND)
+	procDwmSetWindowAttr.Call(hwnd, DWMWA_CORNER, uintptr(unsafe.Pointer(&cornerPref)), unsafe.Sizeof(cornerPref))
+
+	procSetWindowPos.Call(hwnd, 0, 0, 0, 0, 0, SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_FRAMECHANGE)
+}
+
+func dragWindow(hwnd uintptr) {
+	const (
+		WM_NCLBUTTONDOWN = 0x00A1
+		HTCAPTION        = 2
+	)
+	procReleaseCapture.Call()
+	procSendMessageW.Call(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, 0)
+}
+
+func minimizeWindow(hwnd uintptr) {
+	const (
+		WM_SYSCOMMAND = 0x0112
+		SC_MINIMIZE   = 0xF020
+	)
+	procSendMessageW.Call(hwnd, WM_SYSCOMMAND, SC_MINIMIZE, 0)
+}
 
 const htmlUI = `<!DOCTYPE html>
 <html lang="id">
@@ -50,15 +102,92 @@ const htmlUI = `<!DOCTYPE html>
     --success: #10b981; --danger: #ef4444; --border: #cbd5e1;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', system-ui, sans-serif; user-select: none; }
-  body { background: var(--bg); color: var(--text); height: 100vh; display: flex; align-items: center; justify-content: center; overflow: hidden; }
-  .card { background: var(--surface); width: 100%; height: 100%; padding: 28px 26px; display: flex; flex-direction: column; justify-content: center; position: relative; }
-  .header { text-align: center; margin-bottom: 24px; }
+  html, body {
+    background: transparent;
+    color: var(--text);
+    height: 100vh;
+    overflow: hidden;
+  }
+  .card {
+    background: var(--surface);
+    width: 100%;
+    height: 100%;
+    border-radius: 20px;
+    border: 1px solid rgba(148, 163, 184, 0.35);
+    padding: 44px 26px 26px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    position: relative;
+    overflow: hidden;
+  }
+
+  /* Custom Titlebar & Drag Area */
+  .titlebar {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 40px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 12px 0 16px;
+    z-index: 40;
+  }
+  .drag-zone {
+    flex: 1;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    cursor: grab;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .drag-zone:active { cursor: grabbing; }
+  .dot-brand {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--primary);
+  }
+  .win-controls {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .win-btn {
+    width: 28px;
+    height: 28px;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--muted);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background 0.18s, color 0.18s, transform 0.15s;
+  }
+  .win-btn:hover {
+    background: #f1f5f9;
+    color: var(--text);
+  }
+  .win-btn.close:hover {
+    background: #fee2e2;
+    color: var(--danger);
+  }
+  .win-btn:active { transform: scale(0.9); }
+
+  .header { text-align: center; margin-bottom: 22px; }
   .badge { width: 48px; height: 48px; background: #eff6ff; color: var(--primary); border-radius: 16px; display: inline-flex; align-items: center; justify-content: center; margin-bottom: 10px; box-shadow: 0 4px 12px rgba(37,99,235,0.12); transition: transform 0.3s cubic-bezier(0.34,1.56,0.64,1); }
   .badge:hover { transform: scale(1.08) rotate(-4deg); }
   h2 { font-size: 19px; font-weight: 700; }
   .sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
-  .field { position: relative; margin-bottom: 18px; }
-  .field input { width: 100%; padding: 14px; font-size: 14px; border: 1.5px solid var(--border); border-radius: 12px; outline: none; background: transparent; color: var(--text); transition: 0.2s; }
+  .field { position: relative; margin-bottom: 16px; }
+  .field input { width: 100%; padding: 13px 14px; font-size: 14px; border: 1.5px solid var(--border); border-radius: 12px; outline: none; background: transparent; color: var(--text); transition: 0.2s; }
   .field input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(37,99,235,0.15); }
   .field label { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); background: var(--surface); padding: 0 6px; color: var(--muted); font-size: 14px; pointer-events: none; transition: 0.2s; }
   .field input:focus ~ label, .field input:not(:placeholder-shown) ~ label { top: 0; font-size: 11px; font-weight: 600; color: var(--primary); }
@@ -84,7 +213,7 @@ const htmlUI = `<!DOCTYPE html>
   @keyframes draw { to { stroke-dashoffset: 0; } }
   .status-title { font-size: 20px; font-weight: 700; color: var(--success); margin-bottom: 4px; }
   .pill { display: inline-block; background: #f1f5f9; padding: 6px 12px; border-radius: 20px; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 24px; }
-  .backdrop { position: fixed; inset: 0; background: rgba(15,23,42,0.45); backdrop-filter: blur(4px); display: flex; align-items: center; justify-content: center; opacity: 0; pointer-events: none; transition: 0.25s; z-index: 50; padding: 20px; }
+  .backdrop { position: fixed; inset: 0; border-radius: 20px; background: rgba(15,23,42,0.45); backdrop-filter: blur(4px); display: flex; align-items: center; justify-content: center; opacity: 0; pointer-events: none; transition: 0.25s; z-index: 50; padding: 20px; }
   .backdrop.active { opacity: 1; pointer-events: auto; }
   .dialog { background: var(--surface); width: 100%; max-width: 290px; border-radius: 20px; padding: 22px; box-shadow: 0 20px 35px rgba(0,0,0,0.2); transform: scale(0.88) translateY(10px); transition: 0.28s cubic-bezier(0.34,1.56,0.64,1); }
   .backdrop.active .dialog { transform: scale(1) translateY(0); }
@@ -102,16 +231,35 @@ const htmlUI = `<!DOCTYPE html>
 </head>
 <body>
 <div class="card">
+  <!-- CUSTOM TITLEBAR -->
+  <div class="titlebar">
+    <div class="drag-zone" onmousedown="if(event.button===0) window.goDragWindow()">
+      <span class="dot-brand"></span>
+      <span>SSH Tunnel</span>
+    </div>
+    <div class="win-controls">
+      <button class="win-btn" title="Minimize" onclick="window.goMinimizeWindow()">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      </button>
+      <button class="win-btn close" title="Tutup" onclick="window.goCloseWindow()">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+  </div>
+
+  <!-- VIEW 1: INPUT -->
   <div id="v-in" class="view">
     <div class="header">
       <div class="badge"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></div>
       <h2>SSH SOCKS5 Tunnel</h2>
-      <div class="sub">Native Go • 127.0.0.1:1080</div>
+      <div class="sub">127.0.0.1:1080</div>
     </div>
     <div class="field"><input type="text" id="user" placeholder=" " autocomplete="off"><label>Username</label></div>
     <div class="field"><input type="text" id="host" placeholder=" " autocomplete="off"><label>Host / IP Server</label></div>
     <button id="btn-conn" class="btn" onclick="openModal()"><span>Connect</span></button>
   </div>
+
+  <!-- VIEW 2: CONNECTED -->
   <div id="v-ok" class="view conn-view hidden">
     <div class="pulse-box" id="p-box">
       <div class="ring"></div><div class="ring"></div>
@@ -122,6 +270,8 @@ const htmlUI = `<!DOCTYPE html>
     <button class="btn danger" onclick="doDisconnect()">Putuskan Koneksi</button>
   </div>
 </div>
+
+<!-- MODAL PASSWORD -->
 <div id="modal" class="backdrop">
   <div class="dialog">
     <div class="m-title">Autentikasi SSH</div>
@@ -133,7 +283,9 @@ const htmlUI = `<!DOCTYPE html>
     </div>
   </div>
 </div>
+
 <div id="toast" class="toast"></div>
+
 <script>
   document.querySelectorAll('.btn').forEach(b => b.addEventListener('click', e => {
     const c = document.createElement('span'), d = Math.max(b.clientWidth, b.clientHeight), r = b.getBoundingClientRect();
@@ -316,7 +468,10 @@ func main() {
 	appWindow = w
 
 	w.SetTitle("SSH SOCKS5 Tunnel")
-	w.SetSize(360, 430, webview.HintFixed)
+	w.SetSize(350, 420, webview.HintFixed)
+
+	hwnd := uintptr(w.Window())
+	applyFramelessRounded(hwnd)
 
 	_ = w.Bind("goGetConfig", func() Config {
 		return getConfig()
@@ -330,6 +485,19 @@ func main() {
 	_ = w.Bind("goDisconnectSSH", func() bool {
 		go cleanup()
 		return true
+	})
+
+	_ = w.Bind("goDragWindow", func() {
+		dragWindow(hwnd)
+	})
+
+	_ = w.Bind("goMinimizeWindow", func() {
+		minimizeWindow(hwnd)
+	})
+
+	_ = w.Bind("goCloseWindow", func() {
+		cleanup()
+		w.Terminate()
 	})
 
 	w.SetHtml(htmlUI)
