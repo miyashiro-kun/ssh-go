@@ -22,21 +22,29 @@ const (
 )
 
 type Config struct {
-	Username string `json:"username"`
-	Host     string `json:"host"`
+	Username      string `json:"username"`
+	Host          string `json:"host"`
+	Password      string `json:"password"`
+	AutoReconnect bool   `json:"auto_reconnect"`
 }
 
 type Response struct {
-	Status  string `json:"status"`
-	Message string `json:"message"`
+	Status     string `json:"status"`
+	Message    string `json:"message"`
+	AuthFailed bool   `json:"auth_failed"`
 }
 
 var (
-	mu        sync.Mutex
-	sshClient *ssh.Client
-	listener  net.Listener
-	isRunning bool
-	appWindow webview.WebView
+	mu            sync.Mutex
+	sshClient     *ssh.Client
+	listener      net.Listener
+	isRunning     bool
+	manualStop    bool
+	autoReconnect bool
+	lastUser      string
+	lastHost      string
+	lastPass      string
+	appWindow     webview.WebView
 
 	user32               = syscall.NewLazyDLL("user32.dll")
 	dwmapi               = syscall.NewLazyDLL("dwmapi.dll")
@@ -50,7 +58,7 @@ var (
 
 func applyFramelessRounded(hwnd uintptr) {
 	const (
-		GWL_STYLE       = ^uintptr(15) // -16
+		GWL_STYLE       = ^uintptr(15)
 		WS_CAPTION      = 0x00C00000
 		WS_THICKFRAME   = 0x00040000
 		WS_POPUP        = 0x80000000
@@ -102,107 +110,141 @@ const htmlUI = `<!DOCTYPE html>
     --success: #10b981; --danger: #ef4444; --border: #cbd5e1;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', system-ui, sans-serif; user-select: none; }
-  html, body {
-    background: transparent;
-    color: var(--text);
-    height: 100vh;
-    overflow: hidden;
-  }
+  html, body { background: transparent; color: var(--text); height: 100vh; overflow: hidden; }
   .card {
-    background: var(--surface);
-    width: 100%;
-    height: 100%;
-    border-radius: 20px;
-    border: 1px solid rgba(148, 163, 184, 0.35);
-    padding: 44px 26px 26px;
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    position: relative;
-    overflow: hidden;
+    background: var(--surface); width: 100%; height: 100%;
+    border-radius: 20px; border: 1px solid rgba(148, 163, 184, 0.35);
+    padding: 44px 24px 24px; display: flex; flex-direction: column;
+    justify-content: center; position: relative; overflow: hidden;
   }
 
-  /* Custom Titlebar & Drag Area */
+  /* Custom Titlebar */
   .titlebar {
-    position: absolute;
-    top: 0;
-    left: 0;
-    right: 0;
-    height: 40px;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 0 12px 0 16px;
-    z-index: 40;
+    position: absolute; top: 0; left: 0; right: 0; height: 40px;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 12px 0 16px; z-index: 40;
   }
   .drag-zone {
-    flex: 1;
-    height: 100%;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    cursor: grab;
-    font-size: 11.5px;
-    font-weight: 600;
-    color: var(--muted);
+    flex: 1; height: 100%; display: flex; align-items: center; gap: 6px;
+    cursor: grab; font-size: 11.5px; font-weight: 600; color: var(--muted);
   }
   .drag-zone:active { cursor: grabbing; }
-  .dot-brand {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: var(--primary);
-  }
-  .win-controls {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
+  .dot-brand { width: 8px; height: 8px; border-radius: 50%; background: var(--primary); }
+  .win-controls { display: flex; align-items: center; gap: 6px; }
   .win-btn {
-    width: 28px;
-    height: 28px;
-    border: none;
-    border-radius: 8px;
-    background: transparent;
-    color: var(--muted);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
+    width: 28px; height: 28px; border: none; border-radius: 8px;
+    background: transparent; color: var(--muted); display: flex;
+    align-items: center; justify-content: center; cursor: pointer;
     transition: background 0.18s, color 0.18s, transform 0.15s;
   }
-  .win-btn:hover {
-    background: #f1f5f9;
-    color: var(--text);
-  }
-  .win-btn.close:hover {
-    background: #fee2e2;
-    color: var(--danger);
-  }
+  .win-btn:hover { background: #f1f5f9; color: var(--text); }
+  .win-btn.close:hover { background: #fee2e2; color: var(--danger); }
   .win-btn:active { transform: scale(0.9); }
 
-  .header { text-align: center; margin-bottom: 22px; }
-  .badge { width: 48px; height: 48px; background: #eff6ff; color: var(--primary); border-radius: 16px; display: inline-flex; align-items: center; justify-content: center; margin-bottom: 10px; box-shadow: 0 4px 12px rgba(37,99,235,0.12); transition: transform 0.3s cubic-bezier(0.34,1.56,0.64,1); }
+  .header { text-align: center; margin-bottom: 20px; }
+  .badge { width: 46px; height: 46px; background: #eff6ff; color: var(--primary); border-radius: 15px; display: inline-flex; align-items: center; justify-content: center; margin-bottom: 8px; box-shadow: 0 4px 12px rgba(37,99,235,0.12); transition: transform 0.3s cubic-bezier(0.34,1.56,0.64,1); }
   .badge:hover { transform: scale(1.08) rotate(-4deg); }
-  h2 { font-size: 19px; font-weight: 700; }
+  h2 { font-size: 18.5px; font-weight: 700; }
   .sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
-  .field { position: relative; margin-bottom: 16px; }
+
+  .field { position: relative; margin-bottom: 14px; }
   .field input { width: 100%; padding: 13px 14px; font-size: 14px; border: 1.5px solid var(--border); border-radius: 12px; outline: none; background: transparent; color: var(--text); transition: 0.2s; }
   .field input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(37,99,235,0.15); }
   .field label { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); background: var(--surface); padding: 0 6px; color: var(--muted); font-size: 14px; pointer-events: none; transition: 0.2s; }
   .field input:focus ~ label, .field input:not(:placeholder-shown) ~ label { top: 0; font-size: 11px; font-weight: 600; color: var(--primary); }
-  .btn { position: relative; overflow: hidden; width: 100%; padding: 13px; border: none; border-radius: 12px; background: var(--primary); color: #fff; font-size: 14px; font-weight: 600; cursor: pointer; box-shadow: 0 4px 14px rgba(37,99,235,0.3); transition: 0.2s; display: flex; align-items: center; justify-content: center; gap: 8px; }
+
+  /* Action Row: Connect Button + Auto-Connect Toggle */
+  .action-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 4px;
+  }
+
+  .btn { position: relative; overflow: hidden; flex: 1; padding: 13px 14px; border: none; border-radius: 12px; background: var(--primary); color: #fff; font-size: 14px; font-weight: 600; cursor: pointer; box-shadow: 0 4px 14px rgba(37,99,235,0.3); transition: 0.2s; display: flex; align-items: center; justify-content: center; gap: 8px; }
   .btn:hover { background: var(--primary-h); }
   .btn:active { transform: scale(0.98); }
   .btn:disabled { background: #94a3b8; box-shadow: none; cursor: not-allowed; }
-  .btn.danger { background: #fee2e2; color: var(--danger); box-shadow: none; }
+  .btn.danger { width: 100%; background: #fee2e2; color: var(--danger); box-shadow: none; }
   .btn.danger:hover { background: #fecaca; }
+
+  /* Material 3 Switch Pill */
+  .auto-pill {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    background: #f8fafc;
+    border: 1.5px solid var(--border);
+    border-radius: 12px;
+    padding: 6px 10px;
+    cursor: pointer;
+    transition: border-color 0.2s, background 0.2s;
+    min-width: 78px;
+  }
+  .auto-pill.active {
+    border-color: var(--primary);
+    background: #eff6ff;
+  }
+  .auto-label {
+    font-size: 10px;
+    font-weight: 700;
+    color: var(--muted);
+    margin-bottom: 4px;
+    letter-spacing: 0.2px;
+  }
+  .auto-pill.active .auto-label {
+    color: var(--primary);
+  }
+  .md-switch {
+    position: relative;
+    width: 34px;
+    height: 18px;
+    background: #cbd5e1;
+    border-radius: 20px;
+    transition: background 0.25s;
+  }
+  .md-switch::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 14px;
+    height: 14px;
+    background: white;
+    border-radius: 50%;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.25);
+    transition: transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
+  }
+  .auto-pill.active .md-switch {
+    background: var(--primary);
+  }
+  .auto-pill.active .md-switch::after {
+    transform: translateX(16px);
+  }
+
+  .edit-pass-link {
+    text-align: right;
+    margin-top: 10px;
+  }
+  .edit-pass-link span {
+    font-size: 11.5px;
+    color: var(--muted);
+    cursor: pointer;
+    font-weight: 600;
+  }
+  .edit-pass-link span:hover {
+    color: var(--primary);
+    text-decoration: underline;
+  }
+
   span.ripple { position: absolute; border-radius: 50%; transform: scale(0); animation: ripple 0.6s linear; background: rgba(255,255,255,0.45); pointer-events: none; }
   @keyframes ripple { to { transform: scale(4); opacity: 0; } }
+
   .view { transition: opacity 0.35s ease, transform 0.35s cubic-bezier(0.22,1,0.36,1); }
   .view.hidden { opacity: 0; pointer-events: none; position: absolute; transform: translateY(16px) scale(0.97); }
   .conn-view { text-align: center; }
-  .pulse-box { position: relative; width: 84px; height: 84px; margin: 0 auto 18px; display: flex; align-items: center; justify-content: center; }
+  .pulse-box { position: relative; width: 84px; height: 84px; margin: 0 auto 16px; display: flex; align-items: center; justify-content: center; }
   .ring { position: absolute; width: 100%; height: 100%; border-radius: 50%; background: rgba(16,185,129,0.25); animation: pulse 2s infinite; }
   .ring:nth-child(2) { animation-delay: 0.7s; }
   @keyframes pulse { 0% { transform: scale(0.75); opacity: 0.9; } 100% { transform: scale(1.65); opacity: 0; } }
@@ -212,7 +254,9 @@ const htmlUI = `<!DOCTYPE html>
   .animate-check .check-path { animation: draw 0.5s 0.15s forwards; }
   @keyframes draw { to { stroke-dashoffset: 0; } }
   .status-title { font-size: 20px; font-weight: 700; color: var(--success); margin-bottom: 4px; }
-  .pill { display: inline-block; background: #f1f5f9; padding: 6px 12px; border-radius: 20px; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 24px; }
+  .pill { display: inline-block; background: #f1f5f9; padding: 6px 12px; border-radius: 20px; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 8px; }
+  .auto-badge { display: inline-block; font-size: 11px; font-weight: 600; color: var(--primary); margin-bottom: 20px; }
+
   .backdrop { position: fixed; inset: 0; border-radius: 20px; background: rgba(15,23,42,0.45); backdrop-filter: blur(4px); display: flex; align-items: center; justify-content: center; opacity: 0; pointer-events: none; transition: 0.25s; z-index: 50; padding: 20px; }
   .backdrop.active { opacity: 1; pointer-events: auto; }
   .dialog { background: var(--surface); width: 100%; max-width: 290px; border-radius: 20px; padding: 22px; box-shadow: 0 20px 35px rgba(0,0,0,0.2); transform: scale(0.88) translateY(10px); transition: 0.28s cubic-bezier(0.34,1.56,0.64,1); }
@@ -222,7 +266,7 @@ const htmlUI = `<!DOCTYPE html>
   .m-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
   .btn-text { background: transparent; border: none; padding: 8px 14px; border-radius: 10px; font-size: 13px; font-weight: 600; color: var(--muted); cursor: pointer; }
   .btn-text:hover { background: #f1f5f9; }
-  .btn-sm { padding: 8px 16px; width: auto; font-size: 13px; border-radius: 10px; }
+  .btn-sm { padding: 8px 16px; width: auto; flex: none; font-size: 13px; border-radius: 10px; }
   .spinner { width: 16px; height: 16px; border: 2.5px solid rgba(255,255,255,0.35); border-top-color: #fff; border-radius: 50%; animation: spin 0.7s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   .toast { position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%) translateY(60px); background: #1e293b; color: #fff; padding: 10px 16px; border-radius: 10px; font-size: 12px; box-shadow: 0 8px 20px rgba(0,0,0,0.2); transition: 0.3s cubic-bezier(0.34,1.56,0.64,1); z-index: 100; max-width: 90%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -256,7 +300,18 @@ const htmlUI = `<!DOCTYPE html>
     </div>
     <div class="field"><input type="text" id="user" placeholder=" " autocomplete="off"><label>Username</label></div>
     <div class="field"><input type="text" id="host" placeholder=" " autocomplete="off"><label>Host / IP Server</label></div>
-    <button id="btn-conn" class="btn" onclick="openModal()"><span>Connect</span></button>
+
+    <div class="action-row">
+      <button id="btn-conn" class="btn" onclick="handleConnectClick()"><span>Connect</span></button>
+      <div id="auto-toggle" class="auto-pill" onclick="toggleAuto()" title="Otomatis konek ulang jika terputus">
+        <span class="auto-label">AUTO</span>
+        <div class="md-switch"></div>
+      </div>
+    </div>
+
+    <div class="edit-pass-link">
+      <span onclick="openModal(true)">Ubah Password Tersimpan</span>
+    </div>
   </div>
 
   <!-- VIEW 2: CONNECTED -->
@@ -267,6 +322,7 @@ const htmlUI = `<!DOCTYPE html>
     </div>
     <div class="status-title">Terkoneksi</div>
     <div class="pill" id="detail">user@host • :1080</div>
+    <div><span class="auto-badge" id="auto-status-badge">Auto-Reconnect: Aktif</span></div>
     <button class="btn danger" onclick="doDisconnect()">Putuskan Koneksi</button>
   </div>
 </div>
@@ -276,10 +332,10 @@ const htmlUI = `<!DOCTYPE html>
   <div class="dialog">
     <div class="m-title">Autentikasi SSH</div>
     <div class="m-desc" id="m-target">Masukkan password</div>
-    <div class="field" style="margin-bottom:10px"><input type="password" id="pass" placeholder=" " onkeydown="if(event.key==='Enter')doConnect()"><label>Password</label></div>
+    <div class="field" style="margin-bottom:10px"><input type="password" id="pass" placeholder=" " onkeydown="if(event.key==='Enter')doConnectFromModal()"><label>Password</label></div>
     <div class="m-actions">
       <button class="btn-text" onclick="closeModal()">Batal</button>
-      <button class="btn btn-sm" onclick="doConnect()">Masuk</button>
+      <button class="btn btn-sm" onclick="doConnectFromModal()">Simpan & Masuk</button>
     </div>
   </div>
 </div>
@@ -287,40 +343,90 @@ const htmlUI = `<!DOCTYPE html>
 <div id="toast" class="toast"></div>
 
 <script>
+  let savedPass = "";
+  let savedUser = "";
+  let savedHost = "";
+  let isAuto = false;
+
   document.querySelectorAll('.btn').forEach(b => b.addEventListener('click', e => {
     const c = document.createElement('span'), d = Math.max(b.clientWidth, b.clientHeight), r = b.getBoundingClientRect();
     c.style.width = c.style.height = d + 'px'; c.style.left = (e.clientX - r.left - d/2) + 'px'; c.style.top = (e.clientY - r.top - d/2) + 'px';
     c.className = 'ripple'; const o = b.querySelector('.ripple'); if (o) o.remove(); b.appendChild(c);
   }));
+
   window.addEventListener('DOMContentLoaded', async () => {
     if (window.goGetConfig) {
       const c = await window.goGetConfig();
-      if (c.username) document.getElementById('user').value = c.username;
-      if (c.host) document.getElementById('host').value = c.host;
+      if (c.username) { document.getElementById('user').value = c.username; savedUser = c.username; }
+      if (c.host) { document.getElementById('host').value = c.host; savedHost = c.host; }
+      if (c.password) { savedPass = c.password; }
+      isAuto = !!c.auto_reconnect;
+      updateAutoUI();
     }
   });
+
+  function updateAutoUI() {
+    const el = document.getElementById('auto-toggle');
+    if (isAuto) el.classList.add('active');
+    else el.classList.remove('active');
+    document.getElementById('auto-status-badge').textContent = isAuto ? "Auto-Reconnect: Aktif" : "Auto-Reconnect: Nonaktif";
+  }
+
+  function toggleAuto() {
+    isAuto = !isAuto;
+    updateAutoUI();
+    if (window.goSetAutoReconnect) window.goSetAutoReconnect(isAuto);
+  }
+
   function toast(m) {
     const t = document.getElementById('toast'); t.textContent = m; t.classList.add('show');
     setTimeout(() => t.classList.remove('show'), 3200);
   }
-  function openModal() {
+
+  function handleConnectClick() {
+    const u = document.getElementById('user').value.trim();
+    const h = document.getElementById('host').value.trim();
+    if (!u || !h) return toast("Username dan Host wajib diisi!");
+
+    // Jika password sudah tersimpan untuk user & host yang sama, langsung konek!
+    if (savedPass && u === savedUser && h === savedHost) {
+      startConnect(u, h, savedPass);
+    } else {
+      openModal(false);
+    }
+  }
+
+  function openModal(prefill) {
     const u = document.getElementById('user').value.trim(), h = document.getElementById('host').value.trim();
     if (!u || !h) return toast("Username dan Host wajib diisi!");
     document.getElementById('m-target').textContent = "Password untuk " + u + "@" + h;
-    const p = document.getElementById('pass'); p.value = "";
+    const p = document.getElementById('pass');
+    p.value = prefill ? savedPass : "";
     document.getElementById('modal').classList.add('active');
     setTimeout(() => p.focus(), 150);
   }
+
   function closeModal() { document.getElementById('modal').classList.remove('active'); }
-  function setLoad(l) {
+
+  function setLoad(l, labelText) {
     const b = document.getElementById('btn-conn'); b.disabled = l;
-    b.innerHTML = l ? '<div class="spinner"></div><span>Menghubungkan...</span>' : '<span>Connect</span>';
+    b.innerHTML = l ? '<div class="spinner"></div><span>' + (labelText || 'Menghubungkan...') + '</span>' : '<span>Connect</span>';
   }
-  function doConnect() {
-    const u = document.getElementById('user').value.trim(), h = document.getElementById('host').value.trim(), p = document.getElementById('pass').value;
-    closeModal(); setLoad(true);
-    window.goStartConnect(u, h, p);
+
+  function doConnectFromModal() {
+    const u = document.getElementById('user').value.trim();
+    const h = document.getElementById('host').value.trim();
+    const p = document.getElementById('pass').value;
+    closeModal();
+    startConnect(u, h, p);
   }
+
+  function startConnect(u, h, p) {
+    savedUser = u; savedHost = h; savedPass = p;
+    setLoad(true, 'Menghubungkan...');
+    window.goStartConnect(u, h, p, isAuto);
+  }
+
   window.onConnectResult = (res, u, h) => {
     setLoad(false);
     if (res.status === "ok") {
@@ -328,15 +434,32 @@ const htmlUI = `<!DOCTYPE html>
       document.getElementById('v-in').classList.add('hidden');
       document.getElementById('v-ok').classList.remove('hidden');
       const pb = document.getElementById('p-box'); pb.classList.remove('animate-check'); void pb.offsetWidth; pb.classList.add('animate-check');
-    } else toast(res.message || "Gagal terhubung");
+    } else {
+      toast(res.message || "Gagal terhubung");
+      if (res.auth_failed) {
+        savedPass = "";
+        openModal(false);
+      }
+    }
   };
-  function toInput(r) {
+
+  function toInput(r, reconnecting) {
     document.getElementById('v-ok').classList.add('hidden');
     document.getElementById('v-in').classList.remove('hidden');
-    setLoad(false); if (r) toast(r);
+    if (reconnecting) {
+      setLoad(true, 'Auto-Reconnect...');
+    } else {
+      setLoad(false);
+    }
+    if (r) toast(r);
   }
-  function doDisconnect() { window.goDisconnectSSH(); toInput("Koneksi diputuskan"); }
-  window.onUnexpectedDisconnect = r => toInput(r);
+
+  function doDisconnect() {
+    window.goDisconnectSSH();
+    toInput("Koneksi diputuskan", false);
+  }
+
+  window.onUnexpectedDisconnect = (r, willAuto) => toInput(r, willAuto);
 </script>
 </body>
 </html>`
@@ -351,15 +474,23 @@ func getConfig() Config {
 	return cfg
 }
 
-func saveConfig(user, host string) {
-	data, _ := json.Marshal(Config{Username: user, Host: host})
+func saveConfig(user, host, pass string, auto bool) {
+	data, _ := json.Marshal(Config{
+		Username:      user,
+		Host:          host,
+		Password:      pass,
+		AutoReconnect: auto,
+	})
 	_ = os.WriteFile(ConfigFile, data, 0644)
 }
 
-func cleanup() {
+func cleanup(isManual bool) {
 	mu.Lock()
 	defer mu.Unlock()
 	isRunning = false
+	if isManual {
+		manualStop = true
+	}
 	if listener != nil {
 		_ = listener.Close()
 		listener = nil
@@ -383,9 +514,17 @@ func sendConnectResult(res Response, user, host string) {
 	})
 }
 
-func connectWorker(user, host, password string) {
-	saveConfig(user, host)
-	cleanup()
+func connectWorker(user, host, password string, auto bool, isRetry bool) {
+	mu.Lock()
+	manualStop = false
+	autoReconnect = auto
+	lastUser = user
+	lastHost = host
+	lastPass = password
+	mu.Unlock()
+
+	saveConfig(user, host, password, auto)
+	cleanup(false)
 
 	target := host
 	if !strings.Contains(host, ":") {
@@ -403,7 +542,21 @@ func connectWorker(user, host, password string) {
 
 	client, err := ssh.Dial("tcp", target, sshCfg)
 	if err != nil {
-		sendConnectResult(Response{Status: "error", Message: "Gagal: " + err.Error()}, user, host)
+		errMsg := err.Error()
+		authErr := strings.Contains(errMsg, "unable to authenticate")
+		if authErr {
+			saveConfig(user, host, "", auto)
+		}
+		if !isRetry || authErr {
+			sendConnectResult(Response{
+				Status:     "error",
+				Message:    "Gagal: " + errMsg,
+				AuthFailed: authErr,
+			}, user, host)
+		}
+		if !authErr {
+			triggerAutoReconnectLoop()
+		}
 		return
 	}
 
@@ -437,23 +590,31 @@ func connectWorker(user, host, password string) {
 	}()
 
 	go func(c *ssh.Client) {
-		ticker := time.NewTicker(10 * time.Second)
+		ticker := time.NewTicker(8 * time.Second)
 		defer ticker.Stop()
 		for range ticker.C {
 			mu.Lock()
 			active := isRunning && sshClient == c
+			shouldAuto := autoReconnect && !manualStop
 			mu.Unlock()
 			if !active {
 				return
 			}
 			_, _, err := c.SendRequest("keepalive@openssh.com", true, nil)
 			if err != nil {
-				cleanup()
+				cleanup(false)
 				if appWindow != nil {
+					willAutoStr := "false"
+					msg := `"Koneksi ke server terputus!"`
+					if shouldAuto {
+						willAutoStr = "true"
+						msg = `"Koneksi terputus, menyambungkan ulang..."`
+					}
 					appWindow.Dispatch(func() {
-						appWindow.Eval(`window.onUnexpectedDisconnect("Koneksi ke server terputus!")`)
+						appWindow.Eval("window.onUnexpectedDisconnect(" + msg + "," + willAutoStr + ")")
 					})
 				}
+				triggerAutoReconnectLoop()
 				return
 			}
 		}
@@ -462,28 +623,61 @@ func connectWorker(user, host, password string) {
 	sendConnectResult(Response{Status: "ok"}, user, host)
 }
 
+func triggerAutoReconnectLoop() {
+	mu.Lock()
+	should := autoReconnect && !manualStop && !isRunning
+	u, h, p := lastUser, lastHost, lastPass
+	mu.Unlock()
+
+	if !should || u == "" || h == "" || p == "" {
+		return
+	}
+
+	go func() {
+		time.Sleep(3 * time.Second)
+		mu.Lock()
+		stillShould := autoReconnect && !manualStop && !isRunning
+		mu.Unlock()
+		if stillShould {
+			connectWorker(u, h, p, true, true)
+		}
+	}()
+}
+
 func main() {
 	w := webview.New(false)
 	defer w.Destroy()
 	appWindow = w
 
 	w.SetTitle("SSH SOCKS5 Tunnel")
-	w.SetSize(350, 420, webview.HintFixed)
+	w.SetSize(350, 440, webview.HintFixed)
 
 	hwnd := uintptr(w.Window())
 	applyFramelessRounded(hwnd)
 
 	_ = w.Bind("goGetConfig", func() Config {
-		return getConfig()
+		cfg := getConfig()
+		mu.Lock()
+		autoReconnect = cfg.AutoReconnect
+		mu.Unlock()
+		return cfg
 	})
 
-	_ = w.Bind("goStartConnect", func(user, host, password string) bool {
-		go connectWorker(user, host, password)
+	_ = w.Bind("goSetAutoReconnect", func(enabled bool) {
+		mu.Lock()
+		autoReconnect = enabled
+		mu.Unlock()
+		cfg := getConfig()
+		saveConfig(cfg.Username, cfg.Host, cfg.Password, enabled)
+	})
+
+	_ = w.Bind("goStartConnect", func(user, host, password string, auto bool) bool {
+		go connectWorker(user, host, password, auto, false)
 		return true
 	})
 
 	_ = w.Bind("goDisconnectSSH", func() bool {
-		go cleanup()
+		go cleanup(true)
 		return true
 	})
 
@@ -496,11 +690,11 @@ func main() {
 	})
 
 	_ = w.Bind("goCloseWindow", func() {
-		cleanup()
+		cleanup(true)
 		w.Terminate()
 	})
 
 	w.SetHtml(htmlUI)
 	w.Run()
-	cleanup()
+	cleanup(true)
 }
