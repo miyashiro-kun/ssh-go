@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"os"
 	"os/exec"
@@ -10,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unsafe"
@@ -22,7 +24,7 @@ import (
 const (
 	ConfigFile = "ssh_config.json"
 	WinWidth   = 350
-	WinHeight  = 495
+	WinHeight  = 530
 )
 
 type Config struct {
@@ -59,6 +61,27 @@ type ncCalcSizeParams struct {
 	lppos uintptr
 }
 
+// Pembungkus net.Conn untuk menghitung byte Upload (Write) & Download (Read) secara akurat
+type countedConn struct {
+	net.Conn
+}
+
+func (c *countedConn) Read(b []byte) (int, error) {
+	n, err := c.Conn.Read(b)
+	if n > 0 {
+		atomic.AddUint64(&rxBytesTotal, uint64(n))
+	}
+	return n, err
+}
+
+func (c *countedConn) Write(b []byte) (int, error) {
+	n, err := c.Conn.Write(b)
+	if n > 0 {
+		atomic.AddUint64(&txBytesTotal, uint64(n))
+	}
+	return n, err
+}
+
 var (
 	mu            sync.Mutex
 	sshClient     *ssh.Client
@@ -72,6 +95,9 @@ var (
 	lastPass      string
 	appWindow     webview.WebView
 	origWndProc   uintptr
+
+	rxBytesTotal uint64
+	txBytesTotal uint64
 
 	kernel32                  = syscall.NewLazyDLL("kernel32.dll")
 	user32                    = syscall.NewLazyDLL("user32.dll")
@@ -207,7 +233,7 @@ const htmlUI = `<!DOCTYPE html>
     background: var(--surface);
     width: 100%;
     height: 100%;
-    padding: 48px 24px 24px 24px;
+    padding: 46px 24px 22px 24px;
     display: flex;
     flex-direction: column;
     justify-content: center;
@@ -215,7 +241,7 @@ const htmlUI = `<!DOCTYPE html>
     overflow: hidden;
   }
 
-  /* Custom Titlebar */
+  /* Custom Titlebar - Simetris 24px kiri & kanan */
   .titlebar {
     position: absolute; top: 4px; left: 0; right: 0; height: 38px;
     display: flex; align-items: center; justify-content: space-between;
@@ -289,12 +315,12 @@ const htmlUI = `<!DOCTYPE html>
   .view { width: 100%; transition: opacity 0.35s ease, transform 0.35s cubic-bezier(0.22,1,0.36,1); }
   .view.hidden { opacity: 0; pointer-events: none; position: absolute; left: 24px; right: 24px; width: auto; transform: translateY(16px) scale(0.97); }
   .conn-view { text-align: center; }
-  .pulse-box { position: relative; width: 84px; height: 84px; margin: 0 auto 16px; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+  .pulse-box { position: relative; width: 74px; height: 74px; margin: 0 auto 12px; display: flex; align-items: center; justify-content: center; cursor: pointer; }
   .ring { position: absolute; width: 100%; height: 100%; border-radius: 50%; background: rgba(16,185,129,0.25); animation: pulse 2s infinite; pointer-events: none; }
   .ring:nth-child(2) { animation-delay: 0.7s; }
   @keyframes pulse { 0% { transform: scale(0.75); opacity: 0.9; } 100% { transform: scale(1.65); opacity: 0; } }
   .check-circle {
-    position: relative; width: 68px; height: 68px; background: var(--success);
+    position: relative; width: 60px; height: 60px; background: var(--success);
     border-radius: 50%; display: flex; align-items: center; justify-content: center;
     box-shadow: 0 8px 20px rgba(16,185,129,0.35); z-index: 2;
     transition: transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.35s ease;
@@ -303,13 +329,61 @@ const htmlUI = `<!DOCTYPE html>
     transform: scale(1.14);
     box-shadow: 0 0 0 6px rgba(16,185,129,0.28), 0 10px 24px rgba(16,185,129,0.45);
   }
-  .check-svg { width: 34px; height: 34px; stroke: #fff; stroke-width: 3.5; stroke-linecap: round; stroke-linejoin: round; fill: none; }
+  .check-svg { width: 30px; height: 30px; stroke: #fff; stroke-width: 3.5; stroke-linecap: round; stroke-linejoin: round; fill: none; }
   .check-path { stroke-dasharray: 48; stroke-dashoffset: 48; }
   .animate-check .check-path { animation: draw 0.5s 0.15s forwards; }
   @keyframes draw { to { stroke-dashoffset: 0; } }
-  .status-title { font-size: 20px; font-weight: 700; color: var(--success); margin-bottom: 4px; }
-  .pill { display: inline-block; background: #f1f5f9; padding: 6px 12px; border-radius: 20px; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 8px; }
-  .auto-badge { display: inline-block; font-size: 11px; font-weight: 600; color: var(--primary); margin-bottom: 20px; }
+  .status-title { font-size: 18px; font-weight: 700; color: var(--success); margin-bottom: 4px; }
+  .pill { display: inline-block; background: #f1f5f9; padding: 5px 12px; border-radius: 20px; font-size: 11.5px; font-weight: 600; color: var(--muted); margin-bottom: 4px; }
+  .auto-badge { display: inline-block; font-size: 10.5px; font-weight: 600; color: var(--primary); margin-bottom: 12px; }
+
+  /* Traffic Speed Monitor Card */
+  .traffic-card {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 16px;
+    padding: 10px 12px 8px 12px;
+    margin-bottom: 14px;
+    box-shadow: 0 2px 10px rgba(15, 23, 42, 0.03);
+    width: 100%;
+  }
+  .traffic-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 6px;
+    padding: 0 2px;
+  }
+  .speed-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
+  }
+  .line-legend-solid {
+    width: 14px;
+    height: 3px;
+    border-radius: 3px;
+    background: linear-gradient(90deg, #ef6c57, #8b5cf6, #3b82f6);
+  }
+  .line-legend-dash {
+    width: 14px;
+    height: 0;
+    border-top: 2px dashed #94a3b8;
+  }
+  .speed-label {
+    color: var(--muted);
+    font-weight: 600;
+    font-size: 10.5px;
+  }
+  #speed-canvas {
+    width: 100%;
+    height: 92px;
+    display: block;
+  }
 
   .backdrop { position: fixed; inset: 0; background: rgba(15,23,42,0.45); backdrop-filter: blur(4px); display: flex; align-items: center; justify-content: center; opacity: 0; pointer-events: none; transition: 0.25s; z-index: 50; padding: 24px; }
   .backdrop.active { opacity: 1; pointer-events: auto; }
@@ -415,7 +489,7 @@ const htmlUI = `<!DOCTYPE html>
     </div>
   </div>
 
-  <!-- VIEW 2: CONNECTED (Hold ikon centang hijau untuk Easter Egg Chrome Profile) -->
+  <!-- VIEW 2: CONNECTED -->
   <div id="v-ok" class="view conn-view hidden">
     <div class="pulse-box" id="p-box">
       <div class="ring"></div><div class="ring"></div>
@@ -424,6 +498,24 @@ const htmlUI = `<!DOCTYPE html>
     <div class="status-title">Terkoneksi</div>
     <div class="pill" id="detail">user@host • 127.0.0.1:1080</div>
     <div><span class="auto-badge" id="auto-status-badge">Auto-Reconnect: Aktif</span></div>
+
+    <!-- LINE CHART UPLOAD & DOWNLOAD SPEED -->
+    <div class="traffic-card">
+      <div class="traffic-header">
+        <div class="speed-item">
+          <span class="line-legend-solid"></span>
+          <span class="speed-label">DL</span>
+          <span id="dl-val">0 B/s</span>
+        </div>
+        <div class="speed-item">
+          <span class="line-legend-dash"></span>
+          <span class="speed-label">UL</span>
+          <span id="ul-val">0 B/s</span>
+        </div>
+      </div>
+      <canvas id="speed-canvas"></canvas>
+    </div>
+
     <button class="btn danger" onclick="doDisconnect()">Putuskan Koneksi</button>
   </div>
 </div>
@@ -475,6 +567,163 @@ const htmlUI = `<!DOCTYPE html>
   let isAuto = false;
   let toastTimer = null;
   let holdTimer = null;
+
+  // Data buffer untuk grafik (20 titik = 20 detik terakhir)
+  const MAX_POINTS = 20;
+  let dlHistory = new Array(MAX_POINTS).fill(0);
+  let ulHistory = new Array(MAX_POINTS).fill(0);
+
+  function formatSpeed(bytes) {
+    if (bytes < 1024) return bytes + " B/s";
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB/s";
+    return (bytes / (1024 * 1024)).toFixed(2) + " MB/s";
+  }
+
+  function formatAxisLabel(bytes) {
+    if (bytes === 0) return "0";
+    if (bytes < 1024) return Math.round(bytes) + "B";
+    if (bytes < 1024 * 1024) return Math.round(bytes / 1024) + "K";
+    return (bytes / (1024 * 1024)).toFixed(1) + "M";
+  }
+
+  function drawSmoothSpline(ctx, pts) {
+    if (pts.length === 0) return;
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 0; i < pts.length - 1; i++) {
+      const p0 = pts[i === 0 ? i : i - 1];
+      const p1 = pts[i];
+      const p2 = pts[i + 1];
+      const p3 = pts[i + 2 < pts.length ? i + 2 : i + 1];
+
+      const cp1x = p1.x + (p2.x - p0.x) / 6;
+      const cp1y = p1.y + (p2.y - p0.y) / 6;
+      const cp2x = p2.x - (p3.x - p1.x) / 6;
+      const cp2y = p2.y - (p3.y - p1.y) / 6;
+
+      ctx.bezierCurveTo(cp1x, cp1y, cp2x, cp2y, p2.x, p2.y);
+    }
+    ctx.stroke();
+  }
+
+  function renderSpeedChart() {
+    const canvas = document.getElementById('speed-canvas');
+    if (!canvas) return;
+    const dpr = window.devicePixelRatio || 1;
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return;
+
+    if (canvas.width !== Math.round(rect.width * dpr) || canvas.height !== Math.round(rect.height * dpr)) {
+      canvas.width = Math.round(rect.width * dpr);
+      canvas.height = Math.round(rect.height * dpr);
+    }
+
+    const ctx = canvas.getContext('2d');
+    ctx.save();
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, rect.width, rect.height);
+
+    const padLeft = 32;
+    const padRight = 6;
+    const padTop = 8;
+    const padBottom = 16;
+    const chartW = rect.width - padLeft - padRight;
+    const chartH = rect.height - padTop - padBottom;
+
+    // Skala puncak dinamis minimal 10 KB/s agar kurva rendah tetap proporsional
+    const rawMax = Math.max(...dlHistory, ...ulHistory, 10240);
+    const maxVal = rawMax * 1.15;
+
+    // 3 Garis grid horizontal tipis + Label sumbu Y (gaya referensi)
+    ctx.font = "600 9.5px 'Segoe UI', sans-serif";
+    ctx.fillStyle = "#94a3b8";
+    ctx.textAlign = "right";
+    ctx.textBaseline = "middle";
+
+    const levels = [1, 0.5, 0];
+    levels.forEach((lvl) => {
+      const y = padTop + chartH * (1 - lvl);
+      ctx.beginPath();
+      ctx.strokeStyle = "#f1f5f9";
+      ctx.lineWidth = 1;
+      ctx.setLineDash([]);
+      ctx.moveTo(padLeft, y);
+      ctx.lineTo(padLeft + chartW, y);
+      ctx.stroke();
+
+      ctx.fillText(formatAxisLabel(maxVal * lvl), padLeft - 6, y);
+    });
+
+    // Label waktu sumbu X (-15s, -10s, -5s, Now)
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    const xMarks = [
+      { idx: 0, text: "-20s" },
+      { idx: 6, text: "-14s" },
+      { idx: 13, text: "-7s" },
+      { idx: MAX_POINTS - 1, text: "Now" }
+    ];
+    xMarks.forEach((m) => {
+      const x = padLeft + (m.idx / (MAX_POINTS - 1)) * chartW;
+      ctx.fillText(m.text, x, padTop + chartH + 4);
+    });
+
+    const toPoints = (arr) =>
+      arr.map((v, i) => {
+        const x = padLeft + (i / (MAX_POINTS - 1)) * chartW;
+        const clamped = Math.max(0, Math.min(v, maxVal));
+        const y = padTop + chartH - (clamped / maxVal) * chartH;
+        return { x, y };
+      });
+
+    const ulPts = toPoints(ulHistory);
+    const dlPts = toPoints(dlHistory);
+
+    // 1. Garis Putus-putus Abu-abu untuk Upload (UL)
+    ctx.save();
+    ctx.strokeStyle = "#cbd5e1";
+    ctx.lineWidth = 1.8;
+    ctx.lineCap = "round";
+    ctx.setLineDash([4, 4]);
+    drawSmoothSpline(ctx, ulPts);
+    ctx.restore();
+
+    // 2. Garis Gradien Solid (Coral -> Ungu -> Biru) untuk Download (DL)
+    ctx.save();
+    const grad = ctx.createLinearGradient(padLeft, 0, padLeft + chartW, 0);
+    grad.addColorStop(0.0, "#ef6c57");
+    grad.addColorStop(0.45, "#a855f7");
+    grad.addColorStop(1.0, "#3b82f6");
+    ctx.strokeStyle = grad;
+    ctx.lineWidth = 2.4;
+    ctx.lineCap = "round";
+    ctx.setLineDash([]);
+    drawSmoothSpline(ctx, dlPts);
+    ctx.restore();
+
+    ctx.restore();
+  }
+
+  window.onTrafficUpdate = (dlBytesPerSec, ulBytesPerSec) => {
+    document.getElementById('dl-val').textContent = formatSpeed(dlBytesPerSec);
+    document.getElementById('ul-val').textContent = formatSpeed(ulBytesPerSec);
+
+    dlHistory.push(dlBytesPerSec);
+    if (dlHistory.length > MAX_POINTS) dlHistory.shift();
+
+    ulHistory.push(ulBytesPerSec);
+    if (ulHistory.length > MAX_POINTS) ulHistory.shift();
+
+    renderSpeedChart();
+  };
+
+  function resetTrafficChart() {
+    dlHistory = new Array(MAX_POINTS).fill(0);
+    ulHistory = new Array(MAX_POINTS).fill(0);
+    document.getElementById('dl-val').textContent = "0 B/s";
+    document.getElementById('ul-val').textContent = "0 B/s";
+    renderSpeedChart();
+  }
 
   document.querySelectorAll('.btn').forEach(b => b.addEventListener('click', e => {
     const c = document.createElement('span'), d = Math.max(b.clientWidth, b.clientHeight), r = b.getBoundingClientRect();
@@ -655,6 +904,8 @@ const htmlUI = `<!DOCTYPE html>
       document.getElementById('detail').textContent = u + "@" + h + " • 127.0.0.1:" + port;
       document.getElementById('v-in').classList.add('hidden');
       document.getElementById('v-ok').classList.remove('hidden');
+      resetTrafficChart();
+      requestAnimationFrame(renderSpeedChart);
       const pb = document.getElementById('p-box'); pb.classList.remove('animate-check'); void pb.offsetWidth; pb.classList.add('animate-check');
     } else {
       toast(res.message || "Gagal terhubung");
@@ -917,7 +1168,11 @@ func connectWorker(user, host, localPort, password string, auto bool, isRetry bo
 
 	socksConf := &socks5.Config{
 		Dial: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			return client.Dial(network, addr)
+			rawConn, err := client.Dial(network, addr)
+			if err != nil {
+				return nil, err
+			}
+			return &countedConn{Conn: rawConn}, nil
 		},
 	}
 	server, err := socks5.New(socksConf)
@@ -934,6 +1189,9 @@ func connectWorker(user, host, localPort, password string, auto bool, isRetry bo
 		return
 	}
 
+	atomic.StoreUint64(&rxBytesTotal, 0)
+	atomic.StoreUint64(&txBytesTotal, 0)
+
 	mu.Lock()
 	sshClient = client
 	listener = ln
@@ -944,6 +1202,38 @@ func connectWorker(user, host, localPort, password string, auto bool, isRetry bo
 		_ = server.Serve(ln)
 	}()
 
+	// Goroutine pemantau kecepatan Upload & Download tiap 1 detik
+	go func(c *ssh.Client) {
+		ticker := time.NewTicker(1 * time.Second)
+		defer ticker.Stop()
+		prevRx := atomic.LoadUint64(&rxBytesTotal)
+		prevTx := atomic.LoadUint64(&txBytesTotal)
+
+		for range ticker.C {
+			mu.Lock()
+			active := isRunning && sshClient == c
+			mu.Unlock()
+			if !active {
+				return
+			}
+
+			currRx := atomic.LoadUint64(&rxBytesTotal)
+			currTx := atomic.LoadUint64(&txBytesTotal)
+			dlRate := currRx - prevRx
+			ulRate := currTx - prevTx
+			prevRx = currRx
+			prevTx = currTx
+
+			if appWindow != nil {
+				js := fmt.Sprintf("window.onTrafficUpdate(%d,%d)", dlRate, ulRate)
+				appWindow.Dispatch(func() {
+					appWindow.Eval(js)
+				})
+			}
+		}
+	}(client)
+
+	// Goroutine Keepalive SSH tiap 8 detik
 	go func(c *ssh.Client) {
 		ticker := time.NewTicker(8 * time.Second)
 		defer ticker.Stop()
