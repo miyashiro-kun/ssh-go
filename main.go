@@ -20,7 +20,6 @@ const (
 	ConfigFile = "ssh_config.json"
 	WinWidth   = 350
 	WinHeight  = 495
-	CornerRad  = 20
 )
 
 type Config struct {
@@ -44,6 +43,18 @@ type margins struct {
 	cyBottomHeight int32
 }
 
+type rect struct {
+	left   int32
+	top    int32
+	right  int32
+	bottom int32
+}
+
+type ncCalcSizeParams struct {
+	rgrc [3]rect
+	lppos uintptr
+}
+
 var (
 	mu            sync.Mutex
 	sshClient     *ssh.Client
@@ -56,54 +67,78 @@ var (
 	lastPort      string
 	lastPass      string
 	appWindow     webview.WebView
+	origWndProc   uintptr
 
 	user32                    = syscall.NewLazyDLL("user32.dll")
-	gdi32                     = syscall.NewLazyDLL("gdi32.dll")
 	dwmapi                    = syscall.NewLazyDLL("dwmapi.dll")
-	procGetWindowLongW        = user32.NewProc("GetWindowLongW")
-	procSetWindowLongW        = user32.NewProc("SetWindowLongW")
+	procGetWindowLongPtrW     = user32.NewProc("GetWindowLongPtrW")
+	procSetWindowLongPtrW     = user32.NewProc("SetWindowLongPtrW")
+	procCallWindowProcW       = user32.NewProc("CallWindowProcW")
 	procSetWindowPos          = user32.NewProc("SetWindowPos")
-	procSetWindowRgn          = user32.NewProc("SetWindowRgn")
 	procReleaseCapture        = user32.NewProc("ReleaseCapture")
 	procSendMessageW          = user32.NewProc("SendMessageW")
-	procCreateRoundRectRgn    = gdi32.NewProc("CreateRoundRectRgn")
 	procDwmSetWindowAttr      = dwmapi.NewProc("DwmSetWindowAttribute")
 	procDwmExtendFrameIntoCli = dwmapi.NewProc("DwmExtendFrameIntoClientArea")
 )
 
-func applyPureRoundedWindow(hwnd uintptr, width, height, radius int) {
+func wndProcSubclass(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 	const (
-		GWL_STYLE       = ^uintptr(15)
-		WS_CAPTION      = 0x00C00000
-		WS_THICKFRAME   = 0x00040000
-		WS_BORDER       = 0x00800000
-		WS_DLGFRAME     = 0x00400000
-		WS_POPUP        = 0x80000000
-		SWP_NOMOVE      = 0x0002
-		SWP_NOSIZE      = 0x0001
-		SWP_NOZORDER    = 0x0004
-		SWP_FRAMECHANGE = 0x0020
-		DWMWA_CORNER    = 33
-		DWMWCP_ROUND    = 2
+		WM_NCCALCSIZE = 0x0083
+		WM_NCHITTEST  = 0x0084
+		HTCLIENT      = 1
+	)
+	switch msg {
+	case WM_NCCALCSIZE:
+		if wParam != 0 && lParam != 0 {
+			params := (*ncCalcSizeParams)(unsafe.Pointer(lParam))
+			// Pastikan client rect tepat 100% simetris dengan window rect tanpa inset border
+			params.rgrc[0].left += 0
+			params.rgrc[0].top += 0
+			params.rgrc[0].right -= 0
+			params.rgrc[0].bottom -= 0
+			return 0
+		}
+	case WM_NCHITTEST:
+		return HTCLIENT
+	}
+	ret, _, _ := procCallWindowProcW.Call(origWndProc, hwnd, uintptr(msg), wParam, lParam)
+	return ret
+}
+
+func applySmoothDwmRoundedWindow(hwnd uintptr) {
+	const (
+		GWL_STYLE        = ^uintptr(15) // -16
+		GWLP_WNDPROC     = ^uintptr(3)  // -4
+		WS_POPUP         = 0x80000000
+		WS_THICKFRAME    = 0x00040000
+		WS_MINIMIZEBOX   = 0x00020000
+		SWP_NOMOVE       = 0x0002
+		SWP_NOSIZE       = 0x0001
+		SWP_NOZORDER     = 0x0004
+		SWP_FRAMECHANGE  = 0x0020
+		DWMWA_CORNER     = 33
+		DWMWA_BORDER     = 34
+		DWMWCP_ROUND     = 2
+		DWMWA_COLOR_NONE = 0xFFFFFFFE
 	)
 
-	style, _, _ := procGetWindowLongW.Call(hwnd, GWL_STYLE)
-	style = (style &^ (WS_CAPTION | WS_THICKFRAME | WS_BORDER | WS_DLGFRAME)) | WS_POPUP
-	procSetWindowLongW.Call(hwnd, GWL_STYLE, style)
+	style, _, _ := procGetWindowLongPtrW.Call(hwnd, GWL_STYLE)
+	style = (style &^ 0x00CF0000) | WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX
+	procSetWindowLongPtrW.Call(hwnd, GWL_STYLE, style)
 
-	m := margins{-1, -1, -1, -1}
+	cb := syscall.NewCallback(wndProcSubclass)
+	origWndProc, _, _ = procSetWindowLongPtrW.Call(hwnd, GWLP_WNDPROC, cb)
+
+	m := margins{0, 0, 1, 0}
 	procDwmExtendFrameIntoCli.Call(hwnd, uintptr(unsafe.Pointer(&m)))
 
 	cornerPref := uint32(DWMWCP_ROUND)
 	procDwmSetWindowAttr.Call(hwnd, DWMWA_CORNER, uintptr(unsafe.Pointer(&cornerPref)), unsafe.Sizeof(cornerPref))
 
-	ellipse := uintptr(radius * 2)
-	rgn, _, _ := procCreateRoundRectRgn.Call(0, 0, uintptr(width+1), uintptr(height+1), ellipse, ellipse)
-	if rgn != 0 {
-		procSetWindowRgn.Call(hwnd, rgn, 1)
-	}
+	borderColor := uint32(DWMWA_COLOR_NONE)
+	procDwmSetWindowAttr.Call(hwnd, DWMWA_BORDER, uintptr(unsafe.Pointer(&borderColor)), unsafe.Sizeof(borderColor))
 
-	procSetWindowPos.Call(hwnd, 0, 0, 0, 0, 0, SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_FRAMECHANGE)
+	procSetWindowPos.Call(hwnd, 0, 0, 0, WinWidth, WinHeight, SWP_NOMOVE|SWP_NOZORDER|SWP_FRAMECHANGE)
 }
 
 func dragWindow(hwnd uintptr) {
@@ -139,18 +174,17 @@ const htmlUI = `<!DOCTYPE html>
   html, body {
     background: var(--surface);
     color: var(--text);
-    width: 100vw;
-    height: 100vh;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
     overflow: hidden;
-    border-radius: 20px;
   }
   .card {
     background: var(--surface);
     width: 100%;
     height: 100%;
-    border-radius: 20px;
-    border: 1.5px solid rgba(148, 163, 184, 0.35);
-    padding: 46px 24px 22px;
+    padding: 48px 24px 24px 24px;
     display: flex;
     flex-direction: column;
     justify-content: center;
@@ -158,11 +192,11 @@ const htmlUI = `<!DOCTYPE html>
     overflow: hidden;
   }
 
-  /* Custom Titlebar */
+  /* Custom Titlebar - Simetris 24px kiri & kanan */
   .titlebar {
     position: absolute; top: 4px; left: 0; right: 0; height: 38px;
     display: flex; align-items: center; justify-content: space-between;
-    padding: 0 20px 0 20px; z-index: 40;
+    padding: 0 24px; z-index: 40;
   }
   .drag-zone {
     flex: 1; height: 100%; display: flex; align-items: center; gap: 7px;
@@ -170,7 +204,7 @@ const htmlUI = `<!DOCTYPE html>
   }
   .drag-zone:active { cursor: grabbing; }
   .dot-brand { width: 8px; height: 8px; border-radius: 50%; background: var(--primary); }
-  .win-controls { display: flex; align-items: center; gap: 6px; margin-right: 2px; }
+  .win-controls { display: flex; align-items: center; gap: 6px; }
   .win-btn {
     width: 26px; height: 26px; border: none; border-radius: 8px;
     background: #f8fafc; color: var(--muted); display: flex;
@@ -181,13 +215,13 @@ const htmlUI = `<!DOCTYPE html>
   .win-btn.close:hover { background: #fee2e2; color: var(--danger); }
   .win-btn:active { transform: scale(0.9); }
 
-  .header { text-align: center; margin-bottom: 18px; }
+  .header { text-align: center; margin-bottom: 18px; width: 100%; }
   .badge { width: 44px; height: 44px; background: #eff6ff; color: var(--primary); border-radius: 14px; display: inline-flex; align-items: center; justify-content: center; margin-bottom: 8px; box-shadow: 0 4px 12px rgba(37,99,235,0.12); transition: transform 0.3s cubic-bezier(0.34,1.56,0.64,1); }
   .badge:hover { transform: scale(1.08) rotate(-4deg); }
   h2 { font-size: 18px; font-weight: 700; }
   .sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
 
-  .field { position: relative; margin-bottom: 14px; }
+  .field { position: relative; margin-bottom: 14px; width: 100%; }
   .field input { width: 100%; padding: 12.5px 14px; font-size: 14px; border: 1.5px solid var(--border); border-radius: 12px; outline: none; background: transparent; color: var(--text); transition: 0.2s; }
   .field input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(37,99,235,0.15); }
   .field label { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); background: var(--surface); padding: 0 6px; color: var(--muted); font-size: 14px; pointer-events: none; transition: 0.2s; }
@@ -197,7 +231,7 @@ const htmlUI = `<!DOCTYPE html>
   .field.always-float input:focus ~ label { color: var(--primary); }
   .field input::placeholder { color: #94a3b8; opacity: 1; }
 
-  .action-row { display: flex; align-items: center; gap: 10px; margin-top: 4px; }
+  .action-row { display: flex; align-items: center; gap: 10px; margin-top: 4px; width: 100%; }
   .btn { position: relative; overflow: hidden; flex: 1; padding: 13px 14px; border: none; border-radius: 12px; background: var(--primary); color: #fff; font-size: 14px; font-weight: 600; cursor: pointer; box-shadow: 0 4px 14px rgba(37,99,235,0.3); transition: 0.2s; display: flex; align-items: center; justify-content: center; gap: 8px; }
   .btn:hover { background: var(--primary-h); }
   .btn:active { transform: scale(0.98); }
@@ -222,15 +256,15 @@ const htmlUI = `<!DOCTYPE html>
   .auto-pill.active .md-switch { background: var(--primary); }
   .auto-pill.active .md-switch::after { transform: translateX(16px); }
 
-  .edit-pass-link { text-align: right; margin-top: 10px; }
+  .edit-pass-link { text-align: right; margin-top: 10px; width: 100%; }
   .edit-pass-link span { font-size: 11.5px; color: var(--muted); cursor: pointer; font-weight: 600; }
   .edit-pass-link span:hover { color: var(--primary); text-decoration: underline; }
 
   span.ripple { position: absolute; border-radius: 50%; transform: scale(0); animation: ripple 0.6s linear; background: rgba(255,255,255,0.45); pointer-events: none; }
   @keyframes ripple { to { transform: scale(4); opacity: 0; } }
 
-  .view { transition: opacity 0.35s ease, transform 0.35s cubic-bezier(0.22,1,0.36,1); }
-  .view.hidden { opacity: 0; pointer-events: none; position: absolute; transform: translateY(16px) scale(0.97); }
+  .view { width: 100%; transition: opacity 0.35s ease, transform 0.35s cubic-bezier(0.22,1,0.36,1); }
+  .view.hidden { opacity: 0; pointer-events: none; position: absolute; left: 24px; right: 24px; width: auto; transform: translateY(16px) scale(0.97); }
   .conn-view { text-align: center; }
   .pulse-box { position: relative; width: 84px; height: 84px; margin: 0 auto 16px; display: flex; align-items: center; justify-content: center; }
   .ring { position: absolute; width: 100%; height: 100%; border-radius: 50%; background: rgba(16,185,129,0.25); animation: pulse 2s infinite; }
@@ -245,7 +279,7 @@ const htmlUI = `<!DOCTYPE html>
   .pill { display: inline-block; background: #f1f5f9; padding: 6px 12px; border-radius: 20px; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 8px; }
   .auto-badge { display: inline-block; font-size: 11px; font-weight: 600; color: var(--primary); margin-bottom: 20px; }
 
-  .backdrop { position: fixed; inset: 0; border-radius: 20px; background: rgba(15,23,42,0.45); backdrop-filter: blur(4px); display: flex; align-items: center; justify-content: center; opacity: 0; pointer-events: none; transition: 0.25s; z-index: 50; padding: 20px; }
+  .backdrop { position: fixed; inset: 0; background: rgba(15,23,42,0.45); backdrop-filter: blur(4px); display: flex; align-items: center; justify-content: center; opacity: 0; pointer-events: none; transition: 0.25s; z-index: 50; padding: 24px; }
   .backdrop.active { opacity: 1; pointer-events: auto; }
   .dialog { background: var(--surface); width: 100%; max-width: 280px; border-radius: 20px; padding: 20px; box-shadow: 0 20px 35px rgba(0,0,0,0.2); transform: scale(0.88) translateY(10px); transition: 0.28s cubic-bezier(0.34,1.56,0.64,1); }
   .backdrop.active .dialog { transform: scale(1) translateY(0); }
@@ -258,12 +292,11 @@ const htmlUI = `<!DOCTYPE html>
   .spinner { width: 16px; height: 16px; border: 2.5px solid rgba(255,255,255,0.35); border-top-color: #fff; border-radius: 50%; animation: spin 0.7s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
 
-  /* Top Floating Alert Toast - Aman dari batas bawah & multi-baris */
   .toast {
     position: absolute;
     top: 46px;
-    left: 20px;
-    right: 20px;
+    left: 24px;
+    right: 24px;
     background: #1e293b;
     color: #fff;
     padding: 10px 14px;
@@ -706,7 +739,7 @@ func main() {
 	w.SetSize(WinWidth, WinHeight, webview.HintFixed)
 
 	hwnd := uintptr(w.Window())
-	applyPureRoundedWindow(hwnd, WinWidth, WinHeight, CornerRad)
+	applySmoothDwmRoundedWindow(hwnd)
 
 	_ = w.Bind("goGetConfig", func() Config {
 		cfg := getConfig()
