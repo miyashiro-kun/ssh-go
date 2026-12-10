@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"net"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -28,6 +31,7 @@ type Config struct {
 	LocalPort     string `json:"local_port"`
 	Password      string `json:"password"`
 	AutoReconnect bool   `json:"auto_reconnect"`
+	ChromeProfile string `json:"chrome_profile"`
 }
 
 type Response struct {
@@ -51,7 +55,7 @@ type rect struct {
 }
 
 type ncCalcSizeParams struct {
-	rgrc [3]rect
+	rgrc  [3]rect
 	lppos uintptr
 }
 
@@ -91,7 +95,6 @@ func wndProcSubclass(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 	case WM_NCCALCSIZE:
 		if wParam != 0 && lParam != 0 {
 			params := (*ncCalcSizeParams)(unsafe.Pointer(lParam))
-			// Pastikan client rect tepat 100% simetris dengan window rect tanpa inset border
 			params.rgrc[0].left += 0
 			params.rgrc[0].top += 0
 			params.rgrc[0].right -= 0
@@ -266,11 +269,20 @@ const htmlUI = `<!DOCTYPE html>
   .view { width: 100%; transition: opacity 0.35s ease, transform 0.35s cubic-bezier(0.22,1,0.36,1); }
   .view.hidden { opacity: 0; pointer-events: none; position: absolute; left: 24px; right: 24px; width: auto; transform: translateY(16px) scale(0.97); }
   .conn-view { text-align: center; }
-  .pulse-box { position: relative; width: 84px; height: 84px; margin: 0 auto 16px; display: flex; align-items: center; justify-content: center; }
-  .ring { position: absolute; width: 100%; height: 100%; border-radius: 50%; background: rgba(16,185,129,0.25); animation: pulse 2s infinite; }
+  .pulse-box { position: relative; width: 84px; height: 84px; margin: 0 auto 16px; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+  .ring { position: absolute; width: 100%; height: 100%; border-radius: 50%; background: rgba(16,185,129,0.25); animation: pulse 2s infinite; pointer-events: none; }
   .ring:nth-child(2) { animation-delay: 0.7s; }
   @keyframes pulse { 0% { transform: scale(0.75); opacity: 0.9; } 100% { transform: scale(1.65); opacity: 0; } }
-  .check-circle { position: relative; width: 68px; height: 68px; background: var(--success); border-radius: 50%; display: flex; align-items: center; justify-content: center; box-shadow: 0 8px 20px rgba(16,185,129,0.35); z-index: 2; }
+  .check-circle {
+    position: relative; width: 68px; height: 68px; background: var(--success);
+    border-radius: 50%; display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 8px 20px rgba(16,185,129,0.35); z-index: 2;
+    transition: transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.35s ease;
+  }
+  .pulse-box.holding .check-circle {
+    transform: scale(1.14);
+    box-shadow: 0 0 0 6px rgba(16,185,129,0.28), 0 10px 24px rgba(16,185,129,0.45);
+  }
   .check-svg { width: 34px; height: 34px; stroke: #fff; stroke-width: 3.5; stroke-linecap: round; stroke-linejoin: round; fill: none; }
   .check-path { stroke-dasharray: 48; stroke-dashoffset: 48; }
   .animate-check .check-path { animation: draw 0.5s 0.15s forwards; }
@@ -281,16 +293,32 @@ const htmlUI = `<!DOCTYPE html>
 
   .backdrop { position: fixed; inset: 0; background: rgba(15,23,42,0.45); backdrop-filter: blur(4px); display: flex; align-items: center; justify-content: center; opacity: 0; pointer-events: none; transition: 0.25s; z-index: 50; padding: 24px; }
   .backdrop.active { opacity: 1; pointer-events: auto; }
-  .dialog { background: var(--surface); width: 100%; max-width: 280px; border-radius: 20px; padding: 20px; box-shadow: 0 20px 35px rgba(0,0,0,0.2); transform: scale(0.88) translateY(10px); transition: 0.28s cubic-bezier(0.34,1.56,0.64,1); }
+  .dialog { background: var(--surface); width: 100%; max-width: 286px; border-radius: 20px; padding: 20px; box-shadow: 0 20px 35px rgba(0,0,0,0.2); transform: scale(0.88) translateY(10px); transition: 0.28s cubic-bezier(0.34,1.56,0.64,1); }
   .backdrop.active .dialog { transform: scale(1) translateY(0); }
-  .m-title { font-size: 16px; font-weight: 700; margin-bottom: 6px; }
-  .m-desc { font-size: 12.5px; color: var(--muted); margin-bottom: 16px; }
-  .m-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
-  .btn-text { background: transparent; border: none; padding: 8px 14px; border-radius: 10px; font-size: 13px; font-weight: 600; color: var(--muted); cursor: pointer; }
+  .m-title { font-size: 16px; font-weight: 700; margin-bottom: 6px; display: flex; align-items: center; gap: 8px; }
+  .m-desc { font-size: 12px; color: var(--muted); margin-bottom: 14px; line-height: 1.4; }
+  .m-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+  .btn-text { background: transparent; border: none; padding: 8px 12px; border-radius: 10px; font-size: 13px; font-weight: 600; color: var(--muted); cursor: pointer; }
   .btn-text:hover { background: #f1f5f9; }
-  .btn-sm { padding: 8px 16px; width: auto; flex: none; font-size: 13px; border-radius: 10px; }
+  .btn-sm { padding: 8px 14px; width: auto; flex: none; font-size: 13px; border-radius: 10px; }
   .spinner { width: 16px; height: 16px; border: 2.5px solid rgba(255,255,255,0.35); border-top-color: #fff; border-radius: 50%; animation: spin 0.7s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* Quick Profile Chips di Modal Chrome */
+  .chip-row {
+    display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; max-height: 62px; overflow-y: auto;
+  }
+  .p-chip {
+    background: #eff6ff; color: var(--primary); border: 1px solid #bfdbfe;
+    padding: 3px 9px; border-radius: 8px; font-size: 11px; font-weight: 600;
+    cursor: pointer; transition: 0.15s;
+  }
+  .p-chip:hover { background: var(--primary); color: #fff; border-color: var(--primary); }
+  .proxy-info {
+    background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px;
+    padding: 7px 10px; font-size: 11px; color: var(--muted); font-family: Consolas, monospace;
+    margin-bottom: 6px; word-break: break-all;
+  }
 
   .toast {
     position: absolute;
@@ -367,7 +395,7 @@ const htmlUI = `<!DOCTYPE html>
     </div>
   </div>
 
-  <!-- VIEW 2: CONNECTED -->
+  <!-- VIEW 2: CONNECTED (Hold ikon centang hijau untuk Easter Egg Chrome Profile) -->
   <div id="v-ok" class="view conn-view hidden">
     <div class="pulse-box" id="p-box">
       <div class="ring"></div><div class="ring"></div>
@@ -393,12 +421,40 @@ const htmlUI = `<!DOCTYPE html>
   </div>
 </div>
 
+<!-- EASTER EGG MODAL: CHROME PROFILE LAUNCHER -->
+<div id="chrome-modal" class="backdrop">
+  <div class="dialog">
+    <div class="m-title">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="2.2"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="4"/><line x1="21.17" y1="8" x2="12" y2="8"/><line x1="3.95" y1="6.06" x2="8.54" y2="14"/><line x1="10.88" y1="21.94" x2="15.46" y2="14"/></svg>
+      <span>Chrome SOCKS5 Profile</span>
+    </div>
+    <div class="m-desc">Buat atau buka profil Chrome terisolasi langsung dengan proxy tunnel aktif.</div>
+
+    <div id="chrome-chips" class="chip-row"></div>
+
+    <div class="field always-float" style="margin-bottom:10px">
+      <input type="text" id="chrome-prof-input" placeholder="profile01" autocomplete="off" onkeydown="if(event.key==='Enter')launchChromeProfile()">
+      <label>Nama Folder Profil</label>
+    </div>
+
+    <div class="proxy-info" id="chrome-proxy-preview">socks5://127.0.0.1:1080</div>
+
+    <div class="m-actions">
+      <button class="btn-text" onclick="closeChromeModal()">Batal</button>
+      <button class="btn btn-sm" onclick="launchChromeProfile()">Luncurkan Chrome</button>
+    </div>
+  </div>
+</div>
+
 <script>
   let savedPass = "";
   let savedUser = "";
   let savedHost = "";
+  let savedChromeProf = "profile01";
+  let activeConnectedPort = "1080";
   let isAuto = false;
   let toastTimer = null;
+  let holdTimer = null;
 
   document.querySelectorAll('.btn').forEach(b => b.addEventListener('click', e => {
     const c = document.createElement('span'), d = Math.max(b.clientWidth, b.clientHeight), r = b.getBoundingClientRect();
@@ -425,12 +481,85 @@ const htmlUI = `<!DOCTYPE html>
       if (c.local_port && c.local_port !== "1080") {
         document.getElementById('local-port').value = c.local_port;
       }
+      if (c.chrome_profile) {
+        savedChromeProf = c.chrome_profile;
+      }
       updateSubtitlePort();
       if (c.password) { savedPass = c.password; }
       isAuto = !!c.auto_reconnect;
       updateAutoUI();
     }
+    setupCheckHoldEasterEgg();
   });
+
+  function setupCheckHoldEasterEgg() {
+    const pBox = document.getElementById('p-box');
+    const startHold = (e) => {
+      if (e.type === 'mousedown' && e.button !== 0) return;
+      pBox.classList.add('holding');
+      clearTimeout(holdTimer);
+      holdTimer = setTimeout(() => {
+        pBox.classList.remove('holding');
+        openChromeModal();
+      }, 600);
+    };
+    const cancelHold = () => {
+      pBox.classList.remove('holding');
+      clearTimeout(holdTimer);
+    };
+    pBox.addEventListener('mousedown', startHold);
+    pBox.addEventListener('touchstart', startHold, { passive: true });
+    pBox.addEventListener('mouseup', cancelHold);
+    pBox.addEventListener('mouseleave', cancelHold);
+    pBox.addEventListener('touchend', cancelHold);
+  }
+
+  async function openChromeModal() {
+    const port = activeConnectedPort || getActivePort();
+    document.getElementById('chrome-proxy-preview').textContent = "Proxy: socks5://127.0.0.1:" + port;
+    const inp = document.getElementById('chrome-prof-input');
+    inp.value = savedChromeProf || "profile01";
+
+    const chipBox = document.getElementById('chrome-chips');
+    chipBox.innerHTML = "";
+    if (window.goListChromeProfiles) {
+      const profiles = await window.goListChromeProfiles();
+      if (profiles && profiles.length > 0) {
+        profiles.forEach(name => {
+          const span = document.createElement('span');
+          span.className = 'p-chip';
+          span.textContent = name;
+          span.onclick = () => { inp.value = name; inp.focus(); };
+          chipBox.appendChild(span);
+        });
+      }
+    }
+
+    document.getElementById('chrome-modal').classList.add('active');
+    setTimeout(() => { inp.focus(); inp.select(); }, 150);
+  }
+
+  function closeChromeModal() {
+    document.getElementById('chrome-modal').classList.remove('active');
+  }
+
+  async function launchChromeProfile() {
+    const inp = document.getElementById('chrome-prof-input');
+    let profName = inp.value.trim().replace(/[\\/:*?"<>|]/g, '');
+    if (!profName) profName = "profile01";
+    savedChromeProf = profName;
+    const port = activeConnectedPort || getActivePort();
+
+    if (window.goLaunchChromeProfile) {
+      const res = await window.goLaunchChromeProfile(profName, port);
+      if (res.status === "ok") {
+        closeChromeModal();
+        toast(res.message);
+      } else {
+        toast(res.message || "Gagal membuka Chrome");
+      }
+    }
+  }
 
   function updateAutoUI() {
     const el = document.getElementById('auto-toggle');
@@ -502,6 +631,7 @@ const htmlUI = `<!DOCTYPE html>
   window.onConnectResult = (res, u, h, port) => {
     setLoad(false);
     if (res.status === "ok") {
+      activeConnectedPort = port;
       document.getElementById('detail').textContent = u + "@" + h + " • 127.0.0.1:" + port;
       document.getElementById('v-in').classList.add('hidden');
       document.getElementById('v-ok').classList.remove('hidden');
@@ -516,6 +646,7 @@ const htmlUI = `<!DOCTYPE html>
   };
 
   function toInput(r, reconnecting) {
+    closeChromeModal();
     document.getElementById('v-ok').classList.add('hidden');
     document.getElementById('v-in').classList.remove('hidden');
     if (reconnecting) {
@@ -539,19 +670,25 @@ const htmlUI = `<!DOCTYPE html>
 func getConfig() Config {
 	data, err := os.ReadFile(ConfigFile)
 	if err != nil {
-		return Config{LocalPort: "1080"}
+		return Config{LocalPort: "1080", ChromeProfile: "profile01"}
 	}
 	var cfg Config
 	_ = json.Unmarshal(data, &cfg)
 	if strings.TrimSpace(cfg.LocalPort) == "" {
 		cfg.LocalPort = "1080"
 	}
+	if strings.TrimSpace(cfg.ChromeProfile) == "" {
+		cfg.ChromeProfile = "profile01"
+	}
 	return cfg
 }
 
-func saveConfig(user, host, localPort, pass string, auto bool) {
+func saveConfig(user, host, localPort, pass string, auto bool, chromeProf string) {
 	if strings.TrimSpace(localPort) == "" {
 		localPort = "1080"
+	}
+	if strings.TrimSpace(chromeProf) == "" {
+		chromeProf = "profile01"
 	}
 	data, _ := json.Marshal(Config{
 		Username:      user,
@@ -559,8 +696,120 @@ func saveConfig(user, host, localPort, pass string, auto bool) {
 		LocalPort:     localPort,
 		Password:      pass,
 		AutoReconnect: auto,
+		ChromeProfile: chromeProf,
 	})
 	_ = os.WriteFile(ConfigFile, data, 0644)
+}
+
+func getChromeBaseUserDataDir() string {
+	localAppData := os.Getenv("LOCALAPPDATA")
+	if localAppData == "" {
+		home, _ := os.UserHomeDir()
+		localAppData = filepath.Join(home, "AppData", "Local")
+	}
+	return filepath.Join(localAppData, "Google", "Chrome", "User Data")
+}
+
+func findChromeExecutable() string {
+	candidates := []string{
+		filepath.Join(os.Getenv("ProgramFiles"), "Google", "Chrome", "Application", "chrome.exe"),
+		filepath.Join(os.Getenv("ProgramFiles(x86)"), "Google", "Chrome", "Application", "chrome.exe"),
+		filepath.Join(os.Getenv("LOCALAPPDATA"), "Google", "Chrome", "Application", "chrome.exe"),
+	}
+	for _, path := range candidates {
+		if path != "" {
+			if _, err := os.Stat(path); err == nil {
+				return path
+			}
+		}
+	}
+	if p, err := exec.LookPath("chrome.exe"); err == nil {
+		return p
+	}
+	return ""
+}
+
+func listCustomChromeProfiles() []string {
+	baseDir := getChromeBaseUserDataDir()
+	entries, err := os.ReadDir(baseDir)
+	if err != nil {
+		return nil
+	}
+	ignore := map[string]bool{
+		"Default": true, "System Profile": true, "Guest Profile": true,
+		"Crashpad": true, "ShaderCache": true, "GrShaderCache": true,
+		"GraphiteDawnCache": true, "WidevineCdm": true, "ZxcvbnData": true,
+		"BrowserMetrics": true, "CertificateRevocation": true, "Crowd Deny": true,
+		"FileTypePolicies": true, "FirstPartySetsPreloaded": true, "Hyphenation": true,
+		"MEIPreload": true, "OnDeviceHeadSuggestModel": true, "OptimizationHints": true,
+		"OriginTrials": true, "PKIMetadata": true, "PrivacySandboxAttestationsPreloaded": true,
+		"RecoveryImproved": true, "Safe Browsing": true, "SafetyTips": true,
+		"SSLErrorAssistant": true, "Subresource Filter": true, "SwReporter": true,
+		"ThirdPartyModuleList64": true, "TLSDeprecationConfig": true, "TrustTokenKeyCommitments": true,
+	}
+
+	var result []string
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		name := e.Name()
+		if ignore[name] || strings.HasPrefix(name, "Profile ") || strings.HasPrefix(name, ".") {
+			continue
+		}
+		// Tampilkan folder profil kustom yang memiliki file Preferences atau Local State
+		if _, err := os.Stat(filepath.Join(baseDir, name, "Local State")); err == nil {
+			result = append(result, name)
+		} else if _, err := os.Stat(filepath.Join(baseDir, name, "Default")); err == nil {
+			result = append(result, name)
+		}
+	}
+	return result
+}
+
+func launchChromeWithSocksProfile(profileName, port string) Response {
+	reInvalid := regexp.MustCompile(`[\\/:*?"<>|]`)
+	cleanName := strings.TrimSpace(reInvalid.ReplaceAllString(profileName, ""))
+	if cleanName == "" {
+		cleanName = "profile01"
+	}
+	cleanPort := strings.TrimSpace(port)
+	if cleanPort == "" {
+		cleanPort = "1080"
+	}
+
+	chromeExe := findChromeExecutable()
+	if chromeExe == "" {
+		return Response{
+			Status:  "error",
+			Message: "Google Chrome (chrome.exe) tidak ditemukan di PC ini!",
+		}
+	}
+
+	baseDir := getChromeBaseUserDataDir()
+	profileDir := filepath.Join(baseDir, cleanName)
+	_ = os.MkdirAll(profileDir, 0755)
+
+	cfg := getConfig()
+	saveConfig(cfg.Username, cfg.Host, cfg.LocalPort, cfg.Password, cfg.AutoReconnect, cleanName)
+
+	cmd := exec.Command(
+		chromeExe,
+		"--user-data-dir="+profileDir,
+		"--proxy-server=socks5://127.0.0.1:"+cleanPort,
+		"--no-first-run",
+	)
+	if err := cmd.Start(); err != nil {
+		return Response{
+			Status:  "error",
+			Message: "Gagal menjalankan Chrome: " + err.Error(),
+		}
+	}
+
+	return Response{
+		Status:  "ok",
+		Message: "Chrome (" + cleanName + ") berjalan di port " + cleanPort,
+	}
 }
 
 func cleanup(isManual bool) {
@@ -609,7 +858,8 @@ func connectWorker(user, host, localPort, password string, auto bool, isRetry bo
 	lastPass = password
 	mu.Unlock()
 
-	saveConfig(user, host, localPort, password, auto)
+	existingCfg := getConfig()
+	saveConfig(user, host, localPort, password, auto, existingCfg.ChromeProfile)
 	cleanup(false)
 
 	target := host
@@ -631,7 +881,7 @@ func connectWorker(user, host, localPort, password string, auto bool, isRetry bo
 		errMsg := err.Error()
 		authErr := strings.Contains(errMsg, "unable to authenticate")
 		if authErr {
-			saveConfig(user, host, localPort, "", auto)
+			saveConfig(user, host, localPort, "", auto, existingCfg.ChromeProfile)
 		}
 		if !isRetry || authErr {
 			sendConnectResult(Response{
@@ -754,7 +1004,7 @@ func main() {
 		autoReconnect = enabled
 		mu.Unlock()
 		cfg := getConfig()
-		saveConfig(cfg.Username, cfg.Host, cfg.LocalPort, cfg.Password, enabled)
+		saveConfig(cfg.Username, cfg.Host, cfg.LocalPort, cfg.Password, enabled, cfg.ChromeProfile)
 	})
 
 	_ = w.Bind("goStartConnect", func(user, host, localPort, password string, auto bool) bool {
@@ -765,6 +1015,14 @@ func main() {
 	_ = w.Bind("goDisconnectSSH", func() bool {
 		go cleanup(true)
 		return true
+	})
+
+	_ = w.Bind("goListChromeProfiles", func() []string {
+		return listCustomChromeProfiles()
+	})
+
+	_ = w.Bind("goLaunchChromeProfile", func(profileName, port string) Response {
+		return launchChromeWithSocksProfile(profileName, port)
 	})
 
 	_ = w.Bind("goDragWindow", func() {
