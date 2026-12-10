@@ -28,11 +28,22 @@ jobs:
           go get github.com/armon/go-socks5
           go mod tidy
 
+      - name: Embed Ikon Aplikasi (icon/icon.jpg)
+        shell: pwsh
+        run: |
+          if (Test-Path "icon/icon.jpg") {
+            magick convert "icon/icon.jpg" -define icon:auto-resize=256,128,64,48,32,16 icon.ico
+            go install github.com/akavel/rsrc@latest
+            rsrc -ico icon.ico -o rsrc.syso
+          } else {
+            Write-Warning "File icon/icon.jpg tidak ditemukan!"
+          }
+
       - name: Compile menjadi Native EXE
         env:
           CGO_ENABLED: 1
         run: |
-          go build -ldflags="-H windowsgui -s -w" -o SSHTunnel.exe main.go
+          go build -ldflags="-H windowsgui -s -w" -o SSHTunnel.exe .
 
       - name: Publish ke New Release
         uses: softprops/action-gh-release@v2
