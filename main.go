@@ -242,6 +242,21 @@ const htmlUI = `<!DOCTYPE html>
     overflow: hidden;
   }
 
+  /* Wireframe Globe Background (aktif saat terkoneksi) */
+  #globe-bg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 1;
+    opacity: 0;
+    transition: opacity 0.65s ease;
+  }
+  #globe-bg.active {
+    opacity: 1;
+  }
+
   /* Custom Titlebar - Simetris 24px kiri & kanan */
   .titlebar {
     position: absolute; top: 4px; left: 0; right: 0; height: 38px;
@@ -257,8 +272,9 @@ const htmlUI = `<!DOCTYPE html>
   .win-controls { display: flex; align-items: center; gap: 6px; }
   .win-btn {
     width: 26px; height: 26px; border: none; border-radius: 8px;
-    background: #f8fafc; color: var(--muted); display: flex;
+    background: rgba(248, 250, 252, 0.85); color: var(--muted); display: flex;
     align-items: center; justify-content: center; cursor: pointer;
+    backdrop-filter: blur(4px);
     transition: background 0.18s, color 0.18s, transform 0.15s;
   }
   .win-btn:hover { background: #e2e8f0; color: var(--text); }
@@ -286,7 +302,7 @@ const htmlUI = `<!DOCTYPE html>
   .btn:hover { background: var(--primary-h); }
   .btn:active { transform: scale(0.98); }
   .btn:disabled { background: #94a3b8; box-shadow: none; cursor: not-allowed; }
-  .btn.danger { width: 100%; background: #fee2e2; color: var(--danger); box-shadow: none; }
+  .btn.danger { width: 100%; background: rgba(254, 226, 226, 0.92); color: var(--danger); box-shadow: none; backdrop-filter: blur(4px); }
   .btn.danger:hover { background: #fecaca; }
 
   .auto-pill {
@@ -313,7 +329,7 @@ const htmlUI = `<!DOCTYPE html>
   span.ripple { position: absolute; border-radius: 50%; transform: scale(0); animation: ripple 0.6s linear; background: rgba(255,255,255,0.45); pointer-events: none; }
   @keyframes ripple { to { transform: scale(4); opacity: 0; } }
 
-  .view { width: 100%; transition: opacity 0.35s ease, transform 0.35s cubic-bezier(0.22,1,0.36,1); }
+  .view { width: 100%; position: relative; z-index: 10; transition: opacity 0.35s ease, transform 0.35s cubic-bezier(0.22,1,0.36,1); }
   .view.hidden { opacity: 0; pointer-events: none; position: absolute; left: 24px; right: 24px; width: auto; transform: translateY(16px) scale(0.97); }
   .conn-view { text-align: center; }
   .pulse-box { position: relative; width: 72px; height: 72px; margin: 0 auto 10px; display: flex; align-items: center; justify-content: center; cursor: pointer; }
@@ -334,8 +350,8 @@ const htmlUI = `<!DOCTYPE html>
   .check-path { stroke-dasharray: 48; stroke-dashoffset: 48; }
   .animate-check .check-path { animation: draw 0.5s 0.15s forwards; }
   @keyframes draw { to { stroke-dashoffset: 0; } }
-  .status-title { font-size: 18px; font-weight: 700; color: var(--success); margin-bottom: 4px; }
-  .pill { display: inline-block; background: #f1f5f9; padding: 5px 12px; border-radius: 20px; font-size: 11.5px; font-weight: 600; color: var(--muted); margin-bottom: 5px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .status-title { font-size: 18px; font-weight: 700; color: var(--success); margin-bottom: 4px; text-shadow: 0 1px 8px rgba(255,255,255,0.9); }
+  .pill { display: inline-block; background: rgba(241, 245, 249, 0.9); backdrop-filter: blur(4px); padding: 5px 12px; border-radius: 20px; font-size: 11.5px; font-weight: 600; color: var(--muted); margin-bottom: 5px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   /* IP Location Pill */
   .loc-row {
@@ -348,7 +364,8 @@ const htmlUI = `<!DOCTYPE html>
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    background: #eff6ff;
+    background: rgba(239, 246, 255, 0.92);
+    backdrop-filter: blur(4px);
     border: 1px solid #dbeafe;
     color: #1e40af;
     padding: 3.5px 11px;
@@ -365,16 +382,17 @@ const htmlUI = `<!DOCTYPE html>
     color: var(--primary);
   }
 
-  .auto-badge { display: inline-block; font-size: 10.5px; font-weight: 600; color: var(--primary); margin-bottom: 10px; }
+  .auto-badge { display: inline-block; font-size: 10.5px; font-weight: 600; color: var(--primary); margin-bottom: 10px; background: rgba(255,255,255,0.75); padding: 1px 8px; border-radius: 10px; }
 
   /* Traffic Speed Monitor Card */
   .traffic-card {
-    background: #ffffff;
-    border: 1px solid #e2e8f0;
+    background: rgba(255, 255, 255, 0.86);
+    backdrop-filter: blur(6px);
+    border: 1px solid rgba(226, 232, 240, 0.9);
     border-radius: 16px;
     padding: 10px 12px 8px 12px;
     margin-bottom: 12px;
-    box-shadow: 0 2px 10px rgba(15, 23, 42, 0.03);
+    box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
     width: 100%;
   }
   .traffic-header {
@@ -473,6 +491,9 @@ const htmlUI = `<!DOCTYPE html>
 </head>
 <body>
 <div class="card">
+  <!-- 3D WIREFRAME GLOBE BACKGROUND -->
+  <canvas id="globe-bg"></canvas>
+
   <!-- CUSTOM TITLEBAR -->
   <div class="titlebar">
     <div class="drag-zone" onmousedown="if(event.button===0) window.goDragWindow()">
@@ -607,6 +628,254 @@ const htmlUI = `<!DOCTYPE html>
   let toastTimer = null;
   let holdTimer = null;
 
+  // ==========================================
+  // 1. 3D WIREFRAME GLOBE & IP PIN ENGINE
+  // ==========================================
+  let globeActive = false;
+  let globeAnimId = null;
+  let pinLat = null;
+  let pinLon = null;
+  let pinLabel = "";
+  let rotLon = 105; // Default menghadap Asia
+  let rotLat = -10;
+  let targetLon = null;
+  let targetLat = null;
+  let pulsePhase = 0;
+
+  // Siluet wireframe benua (array polygon [lat, lon])
+  const CONTINENTS = [
+    // Sumatera & Jawa & Kalimantan & Sulawesi & Papua (Nusantara)
+    [[5,95],[1,99],[-5,105],[-3,106],[2,102],[5,95]],
+    [[-6,106],[-7,110],[-8,114],[-8.5,112],[-7.5,107],[-6,106]],
+    [[4,117],[1,118],[-3,116],[-3,111],[1,109],[4,117]],
+    [[1,120],[-1,122],[-5,120],[-4,119],[1,120]],
+    [[-1,131],[-4,136],[-8,140],[-6,147],[-2,140],[-1,131]],
+    // Asia Daratan & Jepang
+    [[1,103],[13,100],[22,108],[31,121],[40,124],[53,140],[66,170],[72,130],[73,80],[68,55],[55,60],[42,50],[30,48],[22,59],[25,67],[8,77],[21,88],[16,97],[1,103]],
+    [[31,131],[35,136],[41,141],[44,144],[42,140],[35,133],[31,131]],
+    // Eropa
+    [[36,-6],[43,-9],[48,-4],[54,8],[60,5],[70,25],[65,40],[55,48],[45,38],[41,28],[38,23],[41,16],[44,12],[43,5],[36,-6]],
+    // Afrika
+    [[35,-5],[32,12],[31,32],[12,44],[11,51],[-10,40],[-26,33],[-34,18],[-17,12],[-4,9],[5,1],[5,-8],[15,-17],[28,-13],[35,-5]],
+    // Australia
+    [[-12,131],[-18,122],[-28,114],[-35,117],[-38,145],[-28,153],[-15,145],[-12,136],[-12,131]],
+    // Amerika Utara
+    [[70,-160],[60,-165],[55,-132],[48,-124],[32,-117],[20,-105],[15,-92],[9,-80],[18,-88],[25,-80],[35,-75],[45,-66],[52,-56],[60,-65],[70,-85],[70,-160]],
+    // Amerika Selatan
+    [[11,-74],[5,-52],[-5,-35],[-23,-43],[-35,-54],[-54,-68],[-45,-75],[-18,-71],[-2,-81],[8,-77],[11,-74]]
+  ];
+
+  function project3D(latDeg, lonDeg, rLonDeg, rLatDeg, radius, cx, cy) {
+    const deg2rad = Math.PI / 180;
+    const lat = latDeg * deg2rad;
+    const dLon = (lonDeg - rLonDeg) * deg2rad;
+    const tilt = rLatDeg * deg2rad;
+
+    // Koordinat kartesius pada bola satuan
+    const x0 = Math.cos(lat) * Math.sin(dLon);
+    const y0 = Math.sin(lat);
+    const z0 = Math.cos(lat) * Math.cos(dLon);
+
+    // Rotasi kemiringan sumbu X (tilt latitude)
+    const y1 = y0 * Math.cos(tilt) - z0 * Math.sin(tilt);
+    const z1 = y0 * Math.sin(tilt) + z0 * Math.cos(tilt);
+
+    return {
+      x: cx + x0 * radius,
+      y: cy - y1 * radius,
+      z: z1 // z > 0 berarti di belahan depan bola
+    };
+  }
+
+  function drawWireframeGlobe() {
+    const canvas = document.getElementById('globe-bg');
+    if (!canvas) return;
+    const dpr = window.devicePixelRatio || 1;
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return;
+
+    if (canvas.width !== Math.round(rect.width * dpr) || canvas.height !== Math.round(rect.height * dpr)) {
+      canvas.width = Math.round(rect.width * dpr);
+      canvas.height = Math.round(rect.height * dpr);
+    }
+
+    const ctx = canvas.getContext('2d');
+    ctx.save();
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, rect.width, rect.height);
+
+    const cx = rect.width * 0.5;
+    const cy = rect.height * 0.44;
+    const radius = Math.min(rect.width, rect.height) * 0.43;
+
+    // 1. Lingkaran atmosfer / halo luar halus
+    const halo = ctx.createRadialGradient(cx, cy, radius * 0.72, cx, cy, radius * 1.08);
+    halo.addColorStop(0, "rgba(37, 99, 235, 0.02)");
+    halo.addColorStop(0.85, "rgba(37, 99, 235, 0.06)");
+    halo.addColorStop(1, "rgba(37, 99, 235, 0)");
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius * 1.08, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 2. Lingkaran tepi bola dunia (wireframe rim)
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.28)";
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    // 3. Garis Lintang (Latitude parallels setiap 30 derajat)
+    for (let lat = -60; lat <= 60; lat += 30) {
+      ctx.beginPath();
+      let started = false;
+      for (let lon = -180; lon <= 180; lon += 6) {
+        const p = project3D(lat, lon, rotLon, rotLat, radius, cx, cy);
+        if (p.z >= 0) {
+          if (!started) { ctx.moveTo(p.x, p.y); started = true; }
+          else { ctx.lineTo(p.x, p.y); }
+        } else {
+          started = false;
+        }
+      }
+      ctx.strokeStyle = lat === 0 ? "rgba(37, 99, 235, 0.16)" : "rgba(148, 163, 184, 0.16)";
+      ctx.lineWidth = lat === 0 ? 1.1 : 0.85;
+      ctx.stroke();
+    }
+
+    // 4. Garis Bujur (Longitude meridians setiap 30 derajat)
+    for (let lon = -180; lon < 180; lon += 30) {
+      ctx.beginPath();
+      let started = false;
+      for (let lat = -90; lat <= 90; lat += 5) {
+        const p = project3D(lat, lon, rotLon, rotLat, radius, cx, cy);
+        if (p.z >= 0) {
+          if (!started) { ctx.moveTo(p.x, p.y); started = true; }
+          else { ctx.lineTo(p.x, p.y); }
+        } else {
+          started = false;
+        }
+      }
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.16)";
+      ctx.lineWidth = 0.85;
+      ctx.stroke();
+    }
+
+    // 5. Garis Wireframe Siluet Benua
+    CONTINENTS.forEach((poly) => {
+      ctx.beginPath();
+      let started = false;
+      for (let i = 0; i < poly.length; i++) {
+        const p = project3D(poly[i][0], poly[i][1], rotLon, rotLat, radius, cx, cy);
+        if (p.z >= -0.05) {
+          if (!started) { ctx.moveTo(p.x, p.y); started = true; }
+          else { ctx.lineTo(p.x, p.y); }
+        } else {
+          started = false;
+        }
+      }
+      ctx.strokeStyle = "rgba(37, 99, 235, 0.24)";
+      ctx.lineWidth = 1.25;
+      ctx.stroke();
+    });
+
+    // 6. Pin Lokasi Server SSH pada koordinat (pinLat, pinLon)
+    if (pinLat !== null && pinLon !== null) {
+      const p = project3D(pinLat, pinLon, rotLon, rotLat, radius, cx, cy);
+      const isFront = p.z >= 0;
+      const alpha = isFront ? 1.0 : 0.22;
+
+      // Gelombang radar pulse di sekitar titik koordinat
+      pulsePhase = (pulsePhase + 0.03) % 1;
+      const pulseR = 6 + pulsePhase * 24;
+      const pulseAlpha = (1 - pulsePhase) * 0.55 * alpha;
+
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, pulseR, 0, Math.PI * 2);
+      ctx.strokeStyle = "rgba(239, 68, 68, " + pulseAlpha.toFixed(3) + ")";
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      // Lingkaran dasar koordinat
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 4.2, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(239, 68, 68, " + alpha + ")";
+      ctx.fill();
+      ctx.strokeStyle = "rgba(255, 255, 255, " + alpha + ")";
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      // Ikon Map Pin menjulang di atas titik koordinat
+      if (isFront) {
+        const pinTopY = p.y - 16;
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y - 2);
+        ctx.lineTo(p.x - 5.5, pinTopY);
+        ctx.arc(p.x, pinTopY, 5.5, Math.PI, 0, false);
+        ctx.closePath();
+        ctx.fillStyle = "#ef4444";
+        ctx.fill();
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+
+        // Lubang putih tengah pin
+        ctx.beginPath();
+        ctx.arc(p.x, pinTopY, 2, 0, Math.PI * 2);
+        ctx.fillStyle = "#ffffff";
+        ctx.fill();
+
+        // Label koordinat kecil di samping pin
+        if (pinLabel) {
+          ctx.font = "700 9.5px 'Segoe UI', sans-serif";
+          ctx.fillStyle = "rgba(30, 64, 175, 0.78)";
+          ctx.textAlign = "left";
+          ctx.textBaseline = "middle";
+          ctx.fillText(pinLabel, p.x + 9, pinTopY);
+        }
+      }
+    }
+
+    // Animasi rotasi halus (lock-on ke targetLon jika tersedia, lalu berayun lembut)
+    if (targetLon !== null && targetLat !== null) {
+      let diffLon = ((targetLon - rotLon + 540) % 360) - 180;
+      rotLon += diffLon * 0.06;
+      rotLat += (targetLat * 0.65 - rotLat) * 0.06;
+      // Tambahkan ayunan lambat 3D agar globe tetap terasa hidup setelah terkunci
+      targetLon += 0.08;
+    } else {
+      rotLon = (rotLon + 0.25) % 360;
+    }
+
+    ctx.restore();
+
+    if (globeActive) {
+      globeAnimId = requestAnimationFrame(drawWireframeGlobe);
+    }
+  }
+
+  function startGlobeBackground() {
+    const canvas = document.getElementById('globe-bg');
+    if (canvas) canvas.classList.add('active');
+    if (!globeActive) {
+      globeActive = true;
+      globeAnimId = requestAnimationFrame(drawWireframeGlobe);
+    }
+  }
+
+  function stopGlobeBackground() {
+    globeActive = false;
+    if (globeAnimId) {
+      cancelAnimationFrame(globeAnimId);
+      globeAnimId = null;
+    }
+    const canvas = document.getElementById('globe-bg');
+    if (canvas) canvas.classList.remove('active');
+  }
+
+  // ==========================================
+  // 2. SPEED LINE CHART ENGINE
+  // ==========================================
   const MAX_POINTS = 20;
   let dlHistory = new Array(MAX_POINTS).fill(0);
   let ulHistory = new Array(MAX_POINTS).fill(0);
@@ -680,7 +949,7 @@ const htmlUI = `<!DOCTYPE html>
     levels.forEach((lvl) => {
       const y = padTop + chartH * (1 - lvl);
       ctx.beginPath();
-      ctx.strokeStyle = "#f1f5f9";
+      ctx.strokeStyle = "rgba(226, 232, 240, 0.7)";
       ctx.lineWidth = 1;
       ctx.setLineDash([]);
       ctx.moveTo(padLeft, y);
@@ -715,7 +984,7 @@ const htmlUI = `<!DOCTYPE html>
     const dlPts = toPoints(dlHistory);
 
     ctx.save();
-    ctx.strokeStyle = "#cbd5e1";
+    ctx.strokeStyle = "#94a3b8";
     ctx.lineWidth = 1.8;
     ctx.lineCap = "round";
     ctx.setLineDash([4, 4]);
@@ -750,9 +1019,16 @@ const htmlUI = `<!DOCTYPE html>
     renderSpeedChart();
   };
 
-  window.onServerLocationUpdate = (locText) => {
+  window.onServerLocationUpdate = (locText, lat, lon, shortCity) => {
     const el = document.getElementById('loc-text');
     if (el) el.textContent = locText || "Lokasi tidak diketahui";
+    if (typeof lat === 'number' && typeof lon === 'number' && (lat !== 0 || lon !== 0)) {
+      pinLat = lat;
+      pinLon = lon;
+      targetLat = lat;
+      targetLon = lon;
+      pinLabel = shortCity || "";
+    }
   };
 
   function resetTrafficChart() {
@@ -939,10 +1215,16 @@ const htmlUI = `<!DOCTYPE html>
     setLoad(false);
     if (res.status === "ok") {
       activeConnectedPort = port;
+      pinLat = null;
+      pinLon = null;
+      targetLat = null;
+      targetLon = null;
+      pinLabel = "";
       document.getElementById('detail').textContent = u + "@" + h + " • 127.0.0.1:" + port;
       document.getElementById('loc-text').textContent = "Mendeteksi lokasi...";
       document.getElementById('v-in').classList.add('hidden');
       document.getElementById('v-ok').classList.remove('hidden');
+      startGlobeBackground();
       resetTrafficChart();
       requestAnimationFrame(renderSpeedChart);
       const pb = document.getElementById('p-box'); pb.classList.remove('animate-check'); void pb.offsetWidth; pb.classList.add('animate-check');
@@ -957,6 +1239,7 @@ const htmlUI = `<!DOCTYPE html>
 
   function toInput(r, reconnecting) {
     closeChromeModal();
+    stopGlobeBackground();
     document.getElementById('v-ok').classList.add('hidden');
     document.getElementById('v-in').classList.remove('hidden');
     if (reconnecting) {
@@ -1121,13 +1404,15 @@ func launchChromeWithSocksProfile(profileName, port string) Response {
 	}
 }
 
-func sendLocationUpdate(loc string) {
+func sendLocationUpdate(loc string, lat, lon float64, shortCity string) {
 	if appWindow == nil {
 		return
 	}
 	locJSON, _ := json.Marshal(loc)
+	cityJSON, _ := json.Marshal(shortCity)
+	script := fmt.Sprintf("window.onServerLocationUpdate(%s,%f,%f,%s)", string(locJSON), lat, lon, string(cityJSON))
 	appWindow.Dispatch(func() {
-		appWindow.Eval("window.onServerLocationUpdate(" + string(locJSON) + ")")
+		appWindow.Eval(script)
 	})
 }
 
@@ -1155,53 +1440,65 @@ func lookupServerLocation(hostInput string) {
 
 	client := &http.Client{Timeout: 6 * time.Second}
 
-	// Sumber 1: ipwho.is (HTTPS, tanpa API key)
+	// Sumber 1: ipwho.is (HTTPS, menyertakan latitude & longitude)
 	if resp, err := client.Get("https://ipwho.is/" + ipAddr); err == nil {
 		defer resp.Body.Close()
 		var data struct {
-			Success bool   `json:"success"`
-			Country string `json:"country"`
-			Region  string `json:"region"`
-			City    string `json:"city"`
+			Success   bool    `json:"success"`
+			Country   string  `json:"country"`
+			Region    string  `json:"region"`
+			City      string  `json:"city"`
+			Latitude  float64 `json:"latitude"`
+			Longitude float64 `json:"longitude"`
 		}
 		if json.NewDecoder(resp.Body).Decode(&data) == nil && data.Success && data.Country != "" {
 			place := data.City
 			if place == "" {
 				place = data.Region
 			}
+			locLabel := data.Country
 			if place != "" && !strings.EqualFold(place, data.Country) {
-				sendLocationUpdate(data.Country + " - " + place)
-			} else {
-				sendLocationUpdate(data.Country)
+				locLabel = data.Country + " - " + place
 			}
+			shortPin := place
+			if shortPin == "" {
+				shortPin = data.Country
+			}
+			sendLocationUpdate(locLabel, data.Latitude, data.Longitude, shortPin)
 			return
 		}
 	}
 
 	// Fallback Sumber 2: ip-api.com
-	if resp, err := client.Get("http://ip-api.com/json/" + ipAddr + "?fields=status,country,regionName,city"); err == nil {
+	if resp, err := client.Get("http://ip-api.com/json/" + ipAddr + "?fields=status,country,regionName,city,lat,lon"); err == nil {
 		defer resp.Body.Close()
 		var data struct {
-			Status     string `json:"status"`
-			Country    string `json:"country"`
-			RegionName string `json:"regionName"`
-			City       string `json:"city"`
+			Status     string  `json:"status"`
+			Country    string  `json:"country"`
+			RegionName string  `json:"regionName"`
+			City       string  `json:"city"`
+			Lat        float64 `json:"lat"`
+			Lon        float64 `json:"lon"`
 		}
 		if json.NewDecoder(resp.Body).Decode(&data) == nil && data.Status == "success" && data.Country != "" {
 			place := data.City
 			if place == "" {
 				place = data.RegionName
 			}
+			locLabel := data.Country
 			if place != "" && !strings.EqualFold(place, data.Country) {
-				sendLocationUpdate(data.Country + " - " + place)
-			} else {
-				sendLocationUpdate(data.Country)
+				locLabel = data.Country + " - " + place
 			}
+			shortPin := place
+			if shortPin == "" {
+				shortPin = data.Country
+			}
+			sendLocationUpdate(locLabel, data.Lat, data.Lon, shortPin)
 			return
 		}
 	}
 
-	sendLocationUpdate("IP: " + ipAddr)
+	sendLocationUpdate("IP: "+ipAddr, 0, 0, "")
 }
 
 func cleanup(isManual bool) {
@@ -1324,7 +1621,7 @@ func connectWorker(user, host, localPort, password string, auto bool, isRetry bo
 		_ = server.Serve(ln)
 	}()
 
-	// Deteksi lokasi IP server SSH secara asinkron
+	// Deteksi lokasi IP & koordinat server SSH secara asinkron
 	go lookupServerLocation(host)
 
 	// Goroutine pemantau kecepatan Upload & Download tiap 1 detik
