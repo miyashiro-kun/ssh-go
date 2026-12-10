@@ -629,41 +629,78 @@ const htmlUI = `<!DOCTYPE html>
   let holdTimer = null;
 
   // ==========================================
-  // 1. 3D WIREFRAME GLOBE & IP PIN ENGINE
+  // 1. HIGH-DENSITY SMOOTH 3D WIREFRAME GLOBE
   // ==========================================
   let globeActive = false;
   let globeAnimId = null;
   let pinLat = null;
   let pinLon = null;
   let pinLabel = "";
-  let rotLon = 105; // Default menghadap Asia
+  let rotLon = 105;
   let rotLat = -10;
   let targetLon = null;
   let targetLat = null;
   let pulsePhase = 0;
 
-  // Siluet wireframe benua (array polygon [lat, lon])
-  const CONTINENTS = [
-    // Sumatera & Jawa & Kalimantan & Sulawesi & Papua (Nusantara)
-    [[5,95],[1,99],[-5,105],[-3,106],[2,102],[5,95]],
-    [[-6,106],[-7,110],[-8,114],[-8.5,112],[-7.5,107],[-6,106]],
-    [[4,117],[1,118],[-3,116],[-3,111],[1,109],[4,117]],
-    [[1,120],[-1,122],[-5,120],[-4,119],[1,120]],
-    [[-1,131],[-4,136],[-8,140],[-6,147],[-2,140],[-1,131]],
-    // Asia Daratan & Jepang
-    [[1,103],[13,100],[22,108],[31,121],[40,124],[53,140],[66,170],[72,130],[73,80],[68,55],[55,60],[42,50],[30,48],[22,59],[25,67],[8,77],[21,88],[16,97],[1,103]],
-    [[31,131],[35,136],[41,141],[44,144],[42,140],[35,133],[31,131]],
-    // Eropa
-    [[36,-6],[43,-9],[48,-4],[54,8],[60,5],[70,25],[65,40],[55,48],[45,38],[41,28],[38,23],[41,16],[44,12],[43,5],[36,-6]],
-    // Afrika
-    [[35,-5],[32,12],[31,32],[12,44],[11,51],[-10,40],[-26,33],[-34,18],[-17,12],[-4,9],[5,1],[5,-8],[15,-17],[28,-13],[35,-5]],
-    // Australia
-    [[-12,131],[-18,122],[-28,114],[-35,117],[-38,145],[-28,153],[-15,145],[-12,136],[-12,131]],
+  // Kontur benua & kepulauan beresolusi tinggi
+  const RAW_CONTINENTS = [
+    // Sumatera
+    [[5.5,95.3],[4.2,96.2],[2.5,97.8],[0.8,99.0],[-1.5,100.5],[-3.8,102.2],[-5.9,105.7],[-4.5,105.9],[-2.4,104.9],[-0.8,103.5],[1.2,102.1],[3.6,98.9],[5.5,95.3]],
+    // Jawa & Madura
+    [[-6.0,105.4],[-6.8,105.3],[-7.4,106.5],[-7.7,108.5],[-8.1,110.5],[-8.4,112.5],[-8.7,114.4],[-7.8,114.4],[-7.6,112.8],[-6.9,112.5],[-6.7,111.0],[-6.9,109.1],[-6.3,108.3],[-6.0,106.8],[-6.0,105.4]],
+    // Bali & Nusa Tenggara
+    [[-8.1,114.5],[-8.8,115.2],[-8.4,116.5],[-8.9,117.8],[-8.5,119.8],[-10.2,120.2],[-8.4,122.8],[-10.3,123.6],[-8.6,125.5],[-8.4,121.0],[-8.3,117.5],[-8.1,114.5]],
+    // Kalimantan
+    [[4.2,117.6],[2.1,118.0],[0.9,118.9],[-1.2,116.8],[-3.5,116.0],[-3.5,114.5],[-3.0,111.2],[-1.5,109.4],[1.0,109.0],[2.1,111.3],[3.3,113.1],[5.0,115.2],[6.9,116.8],[6.2,117.7],[4.2,117.6]],
+    // Sulawesi
+    [[1.4,125.1],[0.5,123.1],[0.4,120.8],[-1.2,119.4],[-3.5,119.0],[-5.5,119.5],[-5.2,120.3],[-3.8,120.3],[-2.6,121.1],[-4.5,122.3],[-3.5,122.6],[-1.8,121.5],[-0.9,123.3],[0.6,124.5],[1.4,125.1]],
+    // Papua
+    [[-0.8,131.2],[-2.2,132.3],[-3.4,133.5],[-4.5,136.0],[-6.2,138.4],[-8.4,139.0],[-9.1,141.0],[-8.0,143.5],[-9.5,147.2],[-10.5,150.4],[-8.3,148.2],[-6.5,147.8],[-5.2,145.8],[-3.5,143.6],[-2.6,141.0],[-1.8,138.8],[-2.4,136.4],[-1.5,134.2],[-0.8,131.2]],
+    // Filipina
+    [[18.4,121.5],[16.0,120.3],[14.5,120.9],[13.0,121.5],[11.5,122.5],[9.8,123.5],[7.0,125.6],[6.1,125.2],[7.5,122.4],[9.5,125.5],[11.2,125.0],[13.5,123.5],[16.5,122.2],[18.4,121.5]],
+    // Asia Daratan (India, Indochina, Tiongkok, Korea, Siberia)
+    [[1.3,103.8],[3.1,101.6],[6.5,100.1],[10.0,98.6],[13.5,100.6],[12.5,102.5],[9.2,105.0],[11.5,109.0],[16.5,107.6],[20.8,106.8],[21.5,109.5],[22.5,114.1],[25.0,119.0],[28.5,121.6],[31.2,121.8],[34.5,120.0],[37.5,122.5],[39.8,119.5],[40.0,124.3],[35.1,129.0],[38.0,128.6],[42.5,130.8],[44.5,136.0],[51.5,140.8],[59.5,143.2],[60.5,163.0],[66.0,170.0],[69.5,178.0],[71.2,150.0],[73.5,115.0],[77.0,104.0],[73.0,80.0],[69.5,60.0],[67.0,44.0],[60.0,30.0],[54.0,38.0],[46.0,39.0],[42.0,42.0],[39.5,26.5],[36.5,35.5],[31.5,34.8],[28.0,34.5],[13.0,43.2],[16.5,53.0],[23.5,58.5],[26.2,56.2],[29.5,48.0],[27.0,51.5],[25.2,60.5],[24.8,67.0],[20.5,72.8],[15.0,74.0],[8.2,77.5],[13.0,80.3],[17.7,83.3],[21.8,88.0],[22.3,91.8],[16.5,94.3],[16.0,97.6],[10.5,99.2],[5.5,103.0],[1.3,103.8]],
+    // Jepang & Taiwan
+    [[31.2,130.6],[33.5,130.4],[34.7,135.5],[35.6,139.8],[38.3,141.0],[41.4,140.9],[43.2,145.5],[45.3,141.7],[42.0,140.1],[37.9,139.0],[35.5,135.5],[33.5,133.5],[31.2,130.6]],
+    [[22.0,120.8],[23.5,120.1],[25.2,121.6],[23.8,121.6],[22.0,120.8]],
+    // Eropa & Inggris
+    [[36.0,-5.6],[38.7,-9.4],[43.3,-8.4],[43.5,-1.8],[47.5,-3.0],[48.6,-4.6],[49.7,-1.5],[51.0,2.0],[53.5,7.2],[57.5,9.8],[55.0,12.5],[58.5,11.2],[60.0,5.2],[63.5,9.5],[68.5,15.5],[71.0,25.8],[69.5,31.5],[66.5,34.0],[64.5,40.5],[60.0,30.2],[55.0,21.0],[54.2,18.6],[54.5,13.5],[56.0,16.0],[63.5,20.5],[65.5,25.0],[60.2,24.8],[59.4,24.7],[54.0,14.2],[51.0,14.5],[47.5,19.0],[45.0,29.5],[41.2,29.0],[40.5,23.5],[37.0,22.5],[39.5,20.0],[42.5,18.5],[45.5,13.7],[43.5,13.6],[40.2,18.4],[38.0,15.6],[40.8,14.2],[43.8,10.2],[43.3,5.3],[41.4,2.1],[37.5,-1.0],[36.0,-5.6]],
+    [[50.1,-5.5],[52.0,-5.0],[54.8,-3.5],[57.5,-5.8],[58.6,-3.1],[56.0,-2.7],[53.5,0.1],[51.4,1.3],[50.7,-1.5],[50.1,-5.5]],
+    // Afrika & Madagaskar
+    [[35.8,-5.8],[36.8,3.0],[37.2,10.2],[33.0,12.0],[32.0,20.0],[31.3,32.3],[27.5,34.0],[20.0,37.2],[13.0,42.8],[11.8,51.2],[4.5,48.0],[-1.5,41.5],[-6.8,39.3],[-11.0,40.5],[-17.5,37.5],[-24.0,35.5],[-29.8,31.0],[-34.0,25.5],[-34.8,20.0],[-33.0,17.9],[-26.5,15.0],[-17.2,11.8],[-9.0,13.2],[-1.0,9.3],[4.0,9.5],[4.5,6.0],[6.4,3.4],[5.2,-4.0],[4.5,-7.6],[8.5,-13.2],[14.7,-17.5],[21.0,-17.0],[27.5,-13.2],[33.5,-7.6],[35.8,-5.8]],
+    [[-12.2,49.3],[-16.0,46.5],[-21.5,43.8],[-25.2,45.2],[-23.5,47.6],[-17.5,49.5],[-12.2,49.3]],
+    // Australia & Selandia Baru
+    [[-11.5,131.0],[-14.5,129.0],[-16.5,122.8],[-21.8,114.1],[-27.5,114.1],[-32.0,115.7],[-35.0,117.9],[-33.8,122.0],[-32.0,128.0],[-33.5,134.5],[-35.5,138.5],[-38.5,144.8],[-37.5,149.9],[-33.8,151.2],[-27.5,153.1],[-21.0,149.2],[-16.8,145.7],[-11.0,142.5],[-14.5,141.5],[-17.5,140.8],[-15.5,136.5],[-12.2,136.8],[-11.5,131.0]],
+    [[-34.5,172.7],[-37.8,175.0],[-39.2,174.0],[-41.3,174.8],[-38.5,178.0],[-36.8,174.8],[-34.5,172.7]],
+    [[-41.0,172.0],[-44.0,168.5],[-46.5,168.3],[-45.8,170.6],[-43.5,172.7],[-41.5,174.0],[-41.0,172.0]],
     // Amerika Utara
-    [[70,-160],[60,-165],[55,-132],[48,-124],[32,-117],[20,-105],[15,-92],[9,-80],[18,-88],[25,-80],[35,-75],[45,-66],[52,-56],[60,-65],[70,-85],[70,-160]],
+    [[71.0,-156.5],[66.0,-167.0],[60.0,-166.0],[55.0,-162.0],[59.5,-151.5],[60.5,-146.0],[58.0,-136.5],[51.0,-128.0],[48.4,-124.7],[42.0,-124.3],[37.8,-122.5],[34.0,-118.5],[28.0,-114.0],[23.0,-110.0],[27.0,-110.5],[20.5,-105.5],[16.8,-99.9],[14.5,-92.2],[10.5,-85.7],[8.5,-79.5],[9.5,-79.0],[11.0,-83.7],[15.8,-84.5],[18.5,-88.2],[21.5,-87.0],[21.2,-90.3],[18.5,-93.5],[22.2,-97.8],[26.0,-97.2],[29.5,-94.8],[29.2,-89.3],[30.3,-87.0],[25.2,-81.0],[25.8,-80.1],[30.5,-81.4],[35.2,-75.5],[38.5,-75.1],[40.7,-74.0],[41.8,-70.0],[44.5,-67.0],[45.0,-61.5],[47.5,-65.0],[49.5,-64.5],[52.0,-55.8],[58.5,-62.5],[60.5,-64.8],[58.0,-68.5],[62.5,-77.5],[55.0,-79.0],[52.0,-81.5],[57.0,-89.0],[62.0,-92.5],[67.0,-86.0],[71.5,-95.0],[70.0,-115.0],[70.0,-130.0],[70.0,-145.0],[71.0,-156.5]],
     // Amerika Selatan
-    [[11,-74],[5,-52],[-5,-35],[-23,-43],[-35,-54],[-54,-68],[-45,-75],[-18,-71],[-2,-81],[8,-77],[11,-74]]
+    [[11.0,-74.8],[12.2,-71.5],[10.5,-67.0],[10.2,-61.5],[6.8,-58.1],[4.5,-51.5],[0.0,-49.5],[-2.5,-44.2],[-5.2,-35.3],[-10.0,-36.0],[-13.0,-38.5],[-18.5,-39.7],[-22.9,-43.2],[-25.5,-48.5],[-30.0,-50.2],[-34.8,-55.0],[-35.0,-57.5],[-38.5,-58.0],[-42.5,-63.5],[-47.5,-65.8],[-52.0,-68.5],[-54.8,-68.0],[-53.0,-73.5],[-47.0,-75.2],[-41.5,-73.8],[-36.8,-73.1],[-33.0,-71.6],[-27.0,-70.8],[-20.2,-70.1],[-18.0,-70.9],[-14.0,-76.3],[-9.0,-78.6],[-5.0,-81.2],[-2.2,-80.9],[1.5,-78.8],[6.5,-77.4],[8.5,-77.3],[10.4,-75.5],[11.0,-74.8]]
   ];
+
+  // Subdivisi segmen koordinat agar garis benua melengkung halus mengikuti permukaan bola
+  function subdivideContour(poly, maxStepDeg = 1.6) {
+    const out = [];
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i];
+      out.push(a);
+      if (i < poly.length - 1) {
+        const b = poly[i + 1];
+        const dLat = b[0] - a[0];
+        const dLon = b[1] - a[1];
+        const dist = Math.hypot(dLat, dLon);
+        const steps = Math.max(1, Math.ceil(dist / maxStepDeg));
+        for (let s = 1; s < steps; s++) {
+          const t = s / steps;
+          out.push([a[0] + dLat * t, a[1] + dLon * t]);
+        }
+      }
+    }
+    return out;
+  }
+
+  const CONTINENTS = RAW_CONTINENTS.map(p => subdivideContour(p, 1.5));
 
   function project3D(latDeg, lonDeg, rLonDeg, rLatDeg, radius, cx, cy) {
     const deg2rad = Math.PI / 180;
@@ -671,19 +708,17 @@ const htmlUI = `<!DOCTYPE html>
     const dLon = (lonDeg - rLonDeg) * deg2rad;
     const tilt = rLatDeg * deg2rad;
 
-    // Koordinat kartesius pada bola satuan
     const x0 = Math.cos(lat) * Math.sin(dLon);
     const y0 = Math.sin(lat);
     const z0 = Math.cos(lat) * Math.cos(dLon);
 
-    // Rotasi kemiringan sumbu X (tilt latitude)
     const y1 = y0 * Math.cos(tilt) - z0 * Math.sin(tilt);
     const z1 = y0 * Math.sin(tilt) + z0 * Math.cos(tilt);
 
     return {
       x: cx + x0 * radius,
       y: cy - y1 * radius,
-      z: z1 // z > 0 berarti di belahan depan bola
+      z: z1
     };
   }
 
@@ -708,28 +743,28 @@ const htmlUI = `<!DOCTYPE html>
     const cy = rect.height * 0.44;
     const radius = Math.min(rect.width, rect.height) * 0.43;
 
-    // 1. Lingkaran atmosfer / halo luar halus
-    const halo = ctx.createRadialGradient(cx, cy, radius * 0.72, cx, cy, radius * 1.08);
+    // 1. Halo atmosfer luar halus
+    const halo = ctx.createRadialGradient(cx, cy, radius * 0.75, cx, cy, radius * 1.08);
     halo.addColorStop(0, "rgba(37, 99, 235, 0.02)");
-    halo.addColorStop(0.85, "rgba(37, 99, 235, 0.06)");
+    halo.addColorStop(0.85, "rgba(37, 99, 235, 0.055)");
     halo.addColorStop(1, "rgba(37, 99, 235, 0)");
     ctx.fillStyle = halo;
     ctx.beginPath();
     ctx.arc(cx, cy, radius * 1.08, 0, Math.PI * 2);
     ctx.fill();
 
-    // 2. Lingkaran tepi bola dunia (wireframe rim)
+    // 2. Lingkaran tepi bola dunia halus
     ctx.beginPath();
     ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-    ctx.strokeStyle = "rgba(148, 163, 184, 0.28)";
-    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.26)";
+    ctx.lineWidth = 1.1;
     ctx.stroke();
 
-    // 3. Garis Lintang (Latitude parallels setiap 30 derajat)
-    for (let lat = -60; lat <= 60; lat += 30) {
+    // 3. Garis Lintang (setiap 15 derajat, resolusi 2 derajat agar melengkung mulus)
+    for (let lat = -75; lat <= 75; lat += 15) {
       ctx.beginPath();
       let started = false;
-      for (let lon = -180; lon <= 180; lon += 6) {
+      for (let lon = -180; lon <= 180; lon += 2) {
         const p = project3D(lat, lon, rotLon, rotLat, radius, cx, cy);
         if (p.z >= 0) {
           if (!started) { ctx.moveTo(p.x, p.y); started = true; }
@@ -738,16 +773,16 @@ const htmlUI = `<!DOCTYPE html>
           started = false;
         }
       }
-      ctx.strokeStyle = lat === 0 ? "rgba(37, 99, 235, 0.16)" : "rgba(148, 163, 184, 0.16)";
-      ctx.lineWidth = lat === 0 ? 1.1 : 0.85;
+      ctx.strokeStyle = lat === 0 ? "rgba(37, 99, 235, 0.14)" : "rgba(148, 163, 184, 0.11)";
+      ctx.lineWidth = lat === 0 ? 1.0 : 0.7;
       ctx.stroke();
     }
 
-    // 4. Garis Bujur (Longitude meridians setiap 30 derajat)
-    for (let lon = -180; lon < 180; lon += 30) {
+    // 4. Garis Bujur (setiap 15 derajat, resolusi 2 derajat agar melengkung mulus)
+    for (let lon = -180; lon < 180; lon += 15) {
       ctx.beginPath();
       let started = false;
-      for (let lat = -90; lat <= 90; lat += 5) {
+      for (let lat = -90; lat <= 90; lat += 2) {
         const p = project3D(lat, lon, rotLon, rotLat, radius, cx, cy);
         if (p.z >= 0) {
           if (!started) { ctx.moveTo(p.x, p.y); started = true; }
@@ -756,26 +791,28 @@ const htmlUI = `<!DOCTYPE html>
           started = false;
         }
       }
-      ctx.strokeStyle = "rgba(148, 163, 184, 0.16)";
-      ctx.lineWidth = 0.85;
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.11)";
+      ctx.lineWidth = 0.7;
       ctx.stroke();
     }
 
-    // 5. Garis Wireframe Siluet Benua
+    // 5. Wireframe Benua Halus (High-Density Spherical Curves)
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
     CONTINENTS.forEach((poly) => {
       ctx.beginPath();
       let started = false;
       for (let i = 0; i < poly.length; i++) {
         const p = project3D(poly[i][0], poly[i][1], rotLon, rotLat, radius, cx, cy);
-        if (p.z >= -0.05) {
+        if (p.z >= -0.02) {
           if (!started) { ctx.moveTo(p.x, p.y); started = true; }
           else { ctx.lineTo(p.x, p.y); }
         } else {
           started = false;
         }
       }
-      ctx.strokeStyle = "rgba(37, 99, 235, 0.24)";
-      ctx.lineWidth = 1.25;
+      ctx.strokeStyle = "rgba(37, 99, 235, 0.25)";
+      ctx.lineWidth = 1.15;
       ctx.stroke();
     });
 
@@ -783,29 +820,26 @@ const htmlUI = `<!DOCTYPE html>
     if (pinLat !== null && pinLon !== null) {
       const p = project3D(pinLat, pinLon, rotLon, rotLat, radius, cx, cy);
       const isFront = p.z >= 0;
-      const alpha = isFront ? 1.0 : 0.22;
+      const alpha = isFront ? 1.0 : 0.2;
 
-      // Gelombang radar pulse di sekitar titik koordinat
-      pulsePhase = (pulsePhase + 0.03) % 1;
+      pulsePhase = (pulsePhase + 0.028) % 1;
       const pulseR = 6 + pulsePhase * 24;
       const pulseAlpha = (1 - pulsePhase) * 0.55 * alpha;
 
       ctx.beginPath();
       ctx.arc(p.x, p.y, pulseR, 0, Math.PI * 2);
       ctx.strokeStyle = "rgba(239, 68, 68, " + pulseAlpha.toFixed(3) + ")";
-      ctx.lineWidth = 1.6;
-      ctx.stroke();
-
-      // Lingkaran dasar koordinat
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, 4.2, 0, Math.PI * 2);
-      ctx.fillStyle = "rgba(239, 68, 68, " + alpha + ")";
-      ctx.fill();
-      ctx.strokeStyle = "rgba(255, 255, 255, " + alpha + ")";
       ctx.lineWidth = 1.5;
       ctx.stroke();
 
-      // Ikon Map Pin menjulang di atas titik koordinat
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 4.0, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(239, 68, 68, " + alpha + ")";
+      ctx.fill();
+      ctx.strokeStyle = "rgba(255, 255, 255, " + alpha + ")";
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+
       if (isFront) {
         const pinTopY = p.y - 16;
         ctx.beginPath();
@@ -819,16 +853,14 @@ const htmlUI = `<!DOCTYPE html>
         ctx.lineWidth = 1.2;
         ctx.stroke();
 
-        // Lubang putih tengah pin
         ctx.beginPath();
         ctx.arc(p.x, pinTopY, 2, 0, Math.PI * 2);
         ctx.fillStyle = "#ffffff";
         ctx.fill();
 
-        // Label koordinat kecil di samping pin
         if (pinLabel) {
           ctx.font = "700 9.5px 'Segoe UI', sans-serif";
-          ctx.fillStyle = "rgba(30, 64, 175, 0.78)";
+          ctx.fillStyle = "rgba(30, 64, 175, 0.8)";
           ctx.textAlign = "left";
           ctx.textBaseline = "middle";
           ctx.fillText(pinLabel, p.x + 9, pinTopY);
@@ -836,15 +868,13 @@ const htmlUI = `<!DOCTYPE html>
       }
     }
 
-    // Animasi rotasi halus (lock-on ke targetLon jika tersedia, lalu berayun lembut)
     if (targetLon !== null && targetLat !== null) {
       let diffLon = ((targetLon - rotLon + 540) % 360) - 180;
       rotLon += diffLon * 0.06;
       rotLat += (targetLat * 0.65 - rotLat) * 0.06;
-      // Tambahkan ayunan lambat 3D agar globe tetap terasa hidup setelah terkunci
-      targetLon += 0.08;
+      targetLon += 0.07;
     } else {
-      rotLon = (rotLon + 0.25) % 360;
+      rotLon = (rotLon + 0.22) % 360;
     }
 
     ctx.restore();
