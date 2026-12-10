@@ -35,6 +35,7 @@ type Config struct {
 	Password      string `json:"password"`
 	AutoReconnect bool   `json:"auto_reconnect"`
 	ChromeProfile string `json:"chrome_profile"`
+	Transition    string `json:"transition"`
 }
 
 type Response struct {
@@ -281,24 +282,39 @@ const htmlUI = `<!DOCTYPE html>
   .win-btn.close:hover { background: #fee2e2; color: var(--danger); }
   .win-btn:active { transform: scale(0.9); }
 
-  .header { text-align: center; margin-bottom: 18px; width: 100%; }
-  .badge { width: 44px; height: 44px; background: #eff6ff; color: var(--primary); border-radius: 14px; display: inline-flex; align-items: center; justify-content: center; margin-bottom: 8px; box-shadow: 0 4px 12px rgba(37,99,235,0.12); transition: transform 0.3s cubic-bezier(0.34,1.56,0.64,1); }
+  .header { text-align: center; margin-bottom: 16px; width: 100%; }
+  .badge { width: 42px; height: 42px; background: #eff6ff; color: var(--primary); border-radius: 14px; display: inline-flex; align-items: center; justify-content: center; margin-bottom: 7px; box-shadow: 0 4px 12px rgba(37,99,235,0.12); transition: transform 0.3s cubic-bezier(0.34,1.56,0.64,1); }
   .badge:hover { transform: scale(1.08) rotate(-4deg); }
   h2 { font-size: 18px; font-weight: 700; }
   .sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
 
-  .field { position: relative; margin-bottom: 14px; width: 100%; }
-  .field input { width: 100%; padding: 12.5px 14px; font-size: 14px; border: 1.5px solid var(--border); border-radius: 12px; outline: none; background: transparent; color: var(--text); transition: 0.2s; }
-  .field input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(37,99,235,0.15); }
-  .field label { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); background: var(--surface); padding: 0 6px; color: var(--muted); font-size: 14px; pointer-events: none; transition: 0.2s; }
+  .field { position: relative; margin-bottom: 13px; width: 100%; }
+  .field input, .field select {
+    width: 100%; padding: 12px 14px; font-size: 13.5px;
+    border: 1.5px solid var(--border); border-radius: 12px;
+    outline: none; background: var(--surface); color: var(--text);
+    transition: 0.2s;
+  }
+  .field select {
+    appearance: none;
+    -webkit-appearance: none;
+    padding-right: 34px;
+    cursor: pointer;
+    font-weight: 600;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 12px center;
+  }
+  .field input:focus, .field select:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(37,99,235,0.15); }
+  .field label { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); background: var(--surface); padding: 0 6px; color: var(--muted); font-size: 13.5px; pointer-events: none; transition: 0.2s; }
   .field input:focus ~ label, .field input:not(:placeholder-shown) ~ label { top: 0; font-size: 11px; font-weight: 600; color: var(--primary); }
 
   .field.always-float label { top: 0; font-size: 11px; font-weight: 600; color: var(--muted); }
-  .field.always-float input:focus ~ label { color: var(--primary); }
+  .field.always-float input:focus ~ label, .field.always-float select:focus ~ label { color: var(--primary); }
   .field input::placeholder { color: #94a3b8; opacity: 1; }
 
-  .action-row { display: flex; align-items: center; gap: 10px; margin-top: 4px; width: 100%; }
-  .btn { position: relative; overflow: hidden; flex: 1; padding: 13px 14px; border: none; border-radius: 12px; background: var(--primary); color: #fff; font-size: 14px; font-weight: 600; cursor: pointer; box-shadow: 0 4px 14px rgba(37,99,235,0.3); transition: 0.2s; display: flex; align-items: center; justify-content: center; gap: 8px; }
+  .action-row { display: flex; align-items: center; gap: 10px; margin-top: 2px; width: 100%; }
+  .btn { position: relative; overflow: hidden; flex: 1; padding: 12.5px 14px; border: none; border-radius: 12px; background: var(--primary); color: #fff; font-size: 14px; font-weight: 600; cursor: pointer; box-shadow: 0 4px 14px rgba(37,99,235,0.3); transition: 0.2s; display: flex; align-items: center; justify-content: center; gap: 8px; }
   .btn:hover { background: var(--primary-h); }
   .btn:active { transform: scale(0.98); }
   .btn:disabled { background: #94a3b8; box-shadow: none; cursor: not-allowed; }
@@ -308,7 +324,7 @@ const htmlUI = `<!DOCTYPE html>
   .auto-pill {
     display: flex; flex-direction: column; align-items: center; justify-content: center;
     background: #f8fafc; border: 1.5px solid var(--border); border-radius: 12px;
-    padding: 6px 10px; cursor: pointer; transition: border-color 0.2s, background 0.2s; min-width: 78px;
+    padding: 5px 10px; cursor: pointer; transition: border-color 0.2s, background 0.2s; min-width: 78px;
   }
   .auto-pill.active { border-color: var(--primary); background: #eff6ff; }
   .auto-label { font-size: 10px; font-weight: 700; color: var(--muted); margin-bottom: 4px; letter-spacing: 0.2px; }
@@ -322,18 +338,18 @@ const htmlUI = `<!DOCTYPE html>
   .auto-pill.active .md-switch { background: var(--primary); }
   .auto-pill.active .md-switch::after { transform: translateX(16px); }
 
-  .edit-pass-link { text-align: right; margin-top: 10px; width: 100%; }
+  .edit-pass-link { text-align: right; margin-top: 8px; width: 100%; }
   .edit-pass-link span { font-size: 11.5px; color: var(--muted); cursor: pointer; font-weight: 600; }
   .edit-pass-link span:hover { color: var(--primary); text-decoration: underline; }
 
   span.ripple { position: absolute; border-radius: 50%; transform: scale(0); animation: ripple 0.6s linear; background: rgba(255,255,255,0.45); pointer-events: none; }
   @keyframes ripple { to { transform: scale(4); opacity: 0; } }
 
-  /* 3D STAGE & TRANSISI HALAMAN (CUBE / STACK / BOOK FLIP) */
+  /* 3D STAGE & 8 MODE TRANSISI HALAMAN */
   .stage-3d {
     position: relative;
     width: 100%;
-    perspective: 980px;
+    perspective: 1050px;
     z-index: 10;
   }
   .view {
@@ -341,8 +357,8 @@ const htmlUI = `<!DOCTYPE html>
     backface-visibility: hidden;
     -webkit-backface-visibility: hidden;
     transform-style: preserve-3d;
-    will-change: transform, opacity;
-    transition: transform 0.56s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.42s ease;
+    will-change: transform, opacity, filter;
+    transition: transform 0.58s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.44s ease, filter 0.44s ease;
   }
   .view.hidden {
     opacity: 0;
@@ -353,57 +369,45 @@ const htmlUI = `<!DOCTYPE html>
     width: 100%;
   }
 
-  /* Mode 1: CUBE (3D RotateY) */
-  .card[data-trans="cube"] .view:not(.hidden) { transform: rotateY(0deg) scale(1); }
-  .card[data-trans="cube"] #v-in.hidden { transform: translateX(-42%) rotateY(-72deg) scale(0.92); transform-origin: right center; }
-  .card[data-trans="cube"] #v-ok.hidden { transform: translateX(42%) rotateY(72deg) scale(0.92); transform-origin: left center; }
+  /* 1. CUBE */
+  .card[data-trans="cube"] .view:not(.hidden) { transform: rotateY(0deg) scale(1); filter: none; }
+  .card[data-trans="cube"] #v-in.hidden { transform: translateX(-40%) rotateY(-74deg) scale(0.92); transform-origin: right center; }
+  .card[data-trans="cube"] #v-ok.hidden { transform: translateX(40%) rotateY(74deg) scale(0.92); transform-origin: left center; }
 
-  /* Mode 2: STACK (Depth Stack Slide) */
-  .card[data-trans="stack"] .view:not(.hidden) { transform: translateY(0) scale(1); }
-  .card[data-trans="stack"] #v-in.hidden { transform: translateY(-28px) scale(0.9); }
+  /* 2. STACK */
+  .card[data-trans="stack"] .view:not(.hidden) { transform: translateY(0) scale(1); filter: none; }
+  .card[data-trans="stack"] #v-in.hidden { transform: translateY(-28px) scale(0.89); }
   .card[data-trans="stack"] #v-ok.hidden { transform: translateY(42px) scale(0.94); }
 
-  /* Mode 3: BOOK FLIP (Lipatan Buku dari Sisi Kiri) */
-  .card[data-trans="flip"] .view:not(.hidden) { transform: rotateY(0deg); }
+  /* 3. BOOK FLIP */
+  .card[data-trans="flip"] .view:not(.hidden) { transform: rotateY(0deg); filter: none; }
   .card[data-trans="flip"] #v-in.hidden { transform: rotateY(-95deg); transform-origin: left center; }
   .card[data-trans="flip"] #v-ok.hidden { transform: rotateY(95deg); transform-origin: left center; }
 
-  /* Selector Transisi Kecil di Bawah Form Input */
-  .trans-bar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    margin-top: 10px;
-    padding-top: 8px;
-    border-top: 1px dashed #e2e8f0;
-    width: 100%;
-    gap: 8px;
-  }
-  .trans-label {
-    font-size: 11px;
-    font-weight: 600;
-    color: var(--muted);
-  }
-  .trans-pills {
-    display: flex;
-    gap: 4px;
-  }
-  .t-pill {
-    border: 1px solid #cbd5e1;
-    background: #f8fafc;
-    color: var(--muted);
-    font-size: 10.5px;
-    font-weight: 700;
-    padding: 3px 8px;
-    border-radius: 8px;
-    cursor: pointer;
-    transition: 0.18s;
-  }
-  .t-pill.active {
-    background: #eff6ff;
-    color: var(--primary);
-    border-color: var(--primary);
-  }
+  /* 4. ACCORDION FOLD */
+  .card[data-trans="fold"] .view:not(.hidden) { transform: rotateX(0deg) scaleY(1); filter: none; }
+  .card[data-trans="fold"] #v-in.hidden { transform: rotateX(82deg) scaleY(0.35); transform-origin: top center; }
+  .card[data-trans="fold"] #v-ok.hidden { transform: rotateX(-82deg) scaleY(0.35); transform-origin: bottom center; }
+
+  /* 5. PORTAL WARP */
+  .card[data-trans="warp"] .view:not(.hidden) { transform: scale(1) translateZ(0); filter: blur(0px); }
+  .card[data-trans="warp"] #v-in.hidden { transform: scale(1.26) translateZ(80px); filter: blur(6px); }
+  .card[data-trans="warp"] #v-ok.hidden { transform: scale(0.68) translateZ(-90px); filter: blur(6px); }
+
+  /* 6. SWIVEL DOOR */
+  .card[data-trans="door"] .view:not(.hidden) { transform: rotateY(0deg); filter: none; }
+  .card[data-trans="door"] #v-in.hidden { transform: rotateY(88deg); transform-origin: right center; }
+  .card[data-trans="door"] #v-ok.hidden { transform: rotateY(-88deg); transform-origin: right center; }
+
+  /* 7. PENDULUM SWING */
+  .card[data-trans="pendulum"] .view:not(.hidden) { transform: rotateZ(0deg) translateY(0); filter: none; }
+  .card[data-trans="pendulum"] #v-in.hidden { transform: rotateZ(-18deg) translateY(-18px); transform-origin: top center; }
+  .card[data-trans="pendulum"] #v-ok.hidden { transform: rotateZ(18deg) translateY(20px); transform-origin: top center; }
+
+  /* 8. ORIGAMI UNFOLD */
+  .card[data-trans="origami"] .view:not(.hidden) { transform: rotateX(0deg) rotateY(0deg) scale(1); filter: none; }
+  .card[data-trans="origami"] #v-in.hidden { transform: rotateX(55deg) rotateY(-45deg) scale(0.8); transform-origin: center top; }
+  .card[data-trans="origami"] #v-ok.hidden { transform: rotateX(-55deg) rotateY(45deg) scale(0.8); transform-origin: center bottom; }
 
   .conn-view { text-align: center; }
   .pulse-box { position: relative; width: 72px; height: 72px; margin: 0 auto 10px; display: flex; align-items: center; justify-content: center; cursor: pointer; }
@@ -458,7 +462,7 @@ const htmlUI = `<!DOCTYPE html>
 
   .auto-badge { display: inline-block; font-size: 10.5px; font-weight: 600; color: var(--primary); margin-bottom: 10px; background: rgba(255,255,255,0.75); padding: 1px 8px; border-radius: 10px; }
 
-  /* Traffic Speed Monitor Card */
+  /* Traffic Speed Monitor Card - Muncul 2 detik setelah transisi dengan fade */
   .traffic-card {
     background: rgba(255, 255, 255, 0.86);
     backdrop-filter: blur(6px);
@@ -468,6 +472,15 @@ const htmlUI = `<!DOCTYPE html>
     margin-bottom: 12px;
     box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
     width: 100%;
+    opacity: 0;
+    transform: translateY(8px);
+    pointer-events: none;
+    transition: opacity 0.65s ease, transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .traffic-card.reveal {
+    opacity: 1;
+    transform: translateY(0);
+    pointer-events: auto;
   }
   .traffic-header {
     display: flex;
@@ -602,6 +615,19 @@ const htmlUI = `<!DOCTYPE html>
         <input type="text" id="local-port" inputmode="numeric" placeholder="1080" autocomplete="off" oninput="updateSubtitlePort()">
         <label>Port Lokal (Default 1080)</label>
       </div>
+      <div class="field always-float" style="margin-bottom:10px">
+        <select id="trans-select" onchange="onTransitionSelectChange()">
+          <option value="cube">Cube (Rotasi Kubus 3D)</option>
+          <option value="stack">Stack (Tumpukan Kedalaman)</option>
+          <option value="flip">Book Flip (Lipatan Buku)</option>
+          <option value="fold">Accordion Fold (Lipatan Akordeon)</option>
+          <option value="warp">Portal Warp (Terowongan Zoom)</option>
+          <option value="door">Swivel Door (Ayunan Pintu 3D)</option>
+          <option value="pendulum">Pendulum Swing (Ayunan Bandul)</option>
+          <option value="origami">Origami Unfold (Lipatan Origami)</option>
+        </select>
+        <label>Mode Transisi Halaman</label>
+      </div>
 
       <div class="action-row">
         <button id="btn-conn" class="btn" onclick="handleConnectClick()"><span>Connect</span></button>
@@ -613,15 +639,6 @@ const htmlUI = `<!DOCTYPE html>
 
       <div class="edit-pass-link">
         <span onclick="openModal(true)">Ubah Password Tersimpan</span>
-      </div>
-
-      <div class="trans-bar">
-        <span class="trans-label">Transisi</span>
-        <div class="trans-pills">
-          <button type="button" class="t-pill active" data-mode="cube" onclick="setTransitionMode('cube')">Cube</button>
-          <button type="button" class="t-pill" data-mode="stack" onclick="setTransitionMode('stack')">Stack</button>
-          <button type="button" class="t-pill" data-mode="flip" onclick="setTransitionMode('flip')">Book Flip</button>
-        </div>
       </div>
     </div>
 
@@ -644,8 +661,8 @@ const htmlUI = `<!DOCTYPE html>
 
       <div><span class="auto-badge" id="auto-status-badge">Auto-Reconnect: Aktif</span></div>
 
-      <!-- LINE CHART UPLOAD & DOWNLOAD SPEED -->
-      <div class="traffic-card">
+      <!-- LINE CHART UPLOAD & DOWNLOAD SPEED (Muncul 2 detik setelah transisi) -->
+      <div id="traffic-card" class="traffic-card">
         <div class="traffic-header">
           <div class="speed-item">
             <span class="line-legend-solid"></span>
@@ -709,18 +726,29 @@ const htmlUI = `<!DOCTYPE html>
   let savedUser = "";
   let savedHost = "";
   let savedChromeProf = "profile01";
+  let savedTransition = "cube";
   let activeConnectedPort = "1080";
   let isAuto = false;
   let toastTimer = null;
   let holdTimer = null;
+  let chartRevealTimer = null;
 
-  function setTransitionMode(mode) {
+  const VALID_TRANSITIONS = new Set(["cube", "stack", "flip", "fold", "warp", "door", "pendulum", "origami"]);
+
+  function applyTransitionMode(mode) {
+    const clean = VALID_TRANSITIONS.has(mode) ? mode : "cube";
+    savedTransition = clean;
     const card = document.getElementById('main-card');
-    if (card) card.setAttribute('data-trans', mode);
-    document.querySelectorAll('.t-pill').forEach(btn => {
-      if (btn.getAttribute('data-mode') === mode) btn.classList.add('active');
-      else btn.classList.remove('active');
-    });
+    if (card) card.setAttribute('data-trans', clean);
+    const sel = document.getElementById('trans-select');
+    if (sel && sel.value !== clean) sel.value = clean;
+  }
+
+  function onTransitionSelectChange() {
+    const sel = document.getElementById('trans-select');
+    const mode = sel ? sel.value : "cube";
+    applyTransitionMode(mode);
+    if (window.goSetTransition) window.goSetTransition(mode);
   }
 
   // ==========================================
@@ -977,7 +1005,7 @@ const htmlUI = `<!DOCTYPE html>
   }
 
   // ==========================================
-  // 2. SPEED LINE CHART ENGINE
+  // 2. SPEED LINE CHART ENGINE (DELAY 2s + FADE)
   // ==========================================
   const MAX_POINTS = 20;
   let dlHistory = new Array(MAX_POINTS).fill(0);
@@ -1109,6 +1137,34 @@ const htmlUI = `<!DOCTYPE html>
     ctx.restore();
   }
 
+  function scheduleDelayedChartFade() {
+    if (chartRevealTimer) {
+      clearTimeout(chartRevealTimer);
+      chartRevealTimer = null;
+    }
+    const card = document.getElementById('traffic-card');
+    if (card) card.classList.remove('reveal');
+
+    chartRevealTimer = setTimeout(() => {
+      const c = document.getElementById('traffic-card');
+      if (c) {
+        renderSpeedChart();
+        requestAnimationFrame(() => {
+          c.classList.add('reveal');
+        });
+      }
+    }, 2000);
+  }
+
+  function cancelDelayedChartFade() {
+    if (chartRevealTimer) {
+      clearTimeout(chartRevealTimer);
+      chartRevealTimer = null;
+    }
+    const card = document.getElementById('traffic-card');
+    if (card) card.classList.remove('reveal');
+  }
+
   window.onTrafficUpdate = (dlBytesPerSec, ulBytesPerSec) => {
     document.getElementById('dl-val').textContent = formatSpeed(dlBytesPerSec);
     document.getElementById('ul-val').textContent = formatSpeed(ulBytesPerSec);
@@ -1169,6 +1225,9 @@ const htmlUI = `<!DOCTYPE html>
       }
       if (c.chrome_profile) {
         savedChromeProf = c.chrome_profile;
+      }
+      if (c.transition) {
+        applyTransitionMode(c.transition);
       }
       updateSubtitlePort();
       if (c.password) { savedPass = c.password; }
@@ -1325,13 +1384,14 @@ const htmlUI = `<!DOCTYPE html>
       pinLabel = "";
       document.getElementById('detail').textContent = u + "@" + h + " • 127.0.0.1:" + port;
       document.getElementById('loc-text').textContent = "Mendeteksi lokasi...";
+      resetTrafficChart();
+      scheduleDelayedChartFade();
       document.getElementById('v-in').classList.add('hidden');
       document.getElementById('v-ok').classList.remove('hidden');
       startGlobeBackground();
-      resetTrafficChart();
-      requestAnimationFrame(renderSpeedChart);
       const pb = document.getElementById('p-box'); pb.classList.remove('animate-check'); void pb.offsetWidth; pb.classList.add('animate-check');
     } else {
+      cancelDelayedChartFade();
       toast(res.message || "Gagal terhubung");
       if (res.auth_failed) {
         savedPass = "";
@@ -1341,6 +1401,7 @@ const htmlUI = `<!DOCTYPE html>
   };
 
   function toInput(r, reconnecting) {
+    cancelDelayedChartFade();
     closeChromeModal();
     stopGlobeBackground();
     document.getElementById('v-ok').classList.add('hidden');
@@ -1363,10 +1424,19 @@ const htmlUI = `<!DOCTYPE html>
 </body>
 </html>`
 
+func normalizeTransition(t string) string {
+	switch strings.TrimSpace(t) {
+	case "cube", "stack", "flip", "fold", "warp", "door", "pendulum", "origami":
+		return strings.TrimSpace(t)
+	default:
+		return "cube"
+	}
+}
+
 func getConfig() Config {
 	data, err := os.ReadFile(ConfigFile)
 	if err != nil {
-		return Config{LocalPort: "1080", ChromeProfile: "profile01"}
+		return Config{LocalPort: "1080", ChromeProfile: "profile01", Transition: "cube"}
 	}
 	var cfg Config
 	_ = json.Unmarshal(data, &cfg)
@@ -1376,10 +1446,11 @@ func getConfig() Config {
 	if strings.TrimSpace(cfg.ChromeProfile) == "" {
 		cfg.ChromeProfile = "profile01"
 	}
+	cfg.Transition = normalizeTransition(cfg.Transition)
 	return cfg
 }
 
-func saveConfig(user, host, localPort, pass string, auto bool, chromeProf string) {
+func saveConfig(user, host, localPort, pass string, auto bool, chromeProf string, transition string) {
 	if strings.TrimSpace(localPort) == "" {
 		localPort = "1080"
 	}
@@ -1393,6 +1464,7 @@ func saveConfig(user, host, localPort, pass string, auto bool, chromeProf string
 		Password:      pass,
 		AutoReconnect: auto,
 		ChromeProfile: chromeProf,
+		Transition:    normalizeTransition(transition),
 	})
 	_ = os.WriteFile(ConfigFile, data, 0644)
 }
@@ -1486,7 +1558,7 @@ func launchChromeWithSocksProfile(profileName, port string) Response {
 	_ = os.MkdirAll(profileDir, 0755)
 
 	cfg := getConfig()
-	saveConfig(cfg.Username, cfg.Host, cfg.LocalPort, cfg.Password, cfg.AutoReconnect, cleanName)
+	saveConfig(cfg.Username, cfg.Host, cfg.LocalPort, cfg.Password, cfg.AutoReconnect, cleanName, cfg.Transition)
 
 	cmd := exec.Command(
 		chromeExe,
@@ -1651,7 +1723,7 @@ func connectWorker(user, host, localPort, password string, auto bool, isRetry bo
 	mu.Unlock()
 
 	existingCfg := getConfig()
-	saveConfig(user, host, localPort, password, auto, existingCfg.ChromeProfile)
+	saveConfig(user, host, localPort, password, auto, existingCfg.ChromeProfile, existingCfg.Transition)
 	cleanup(false)
 
 	target := host
@@ -1673,7 +1745,7 @@ func connectWorker(user, host, localPort, password string, auto bool, isRetry bo
 		errMsg := err.Error()
 		authErr := strings.Contains(errMsg, "unable to authenticate")
 		if authErr {
-			saveConfig(user, host, localPort, "", auto, existingCfg.ChromeProfile)
+			saveConfig(user, host, localPort, "", auto, existingCfg.ChromeProfile, existingCfg.Transition)
 		}
 		if !isRetry || authErr {
 			sendConnectResult(Response{
@@ -1839,7 +1911,12 @@ func main() {
 		autoReconnect = enabled
 		mu.Unlock()
 		cfg := getConfig()
-		saveConfig(cfg.Username, cfg.Host, cfg.LocalPort, cfg.Password, enabled, cfg.ChromeProfile)
+		saveConfig(cfg.Username, cfg.Host, cfg.LocalPort, cfg.Password, enabled, cfg.ChromeProfile, cfg.Transition)
+	})
+
+	_ = w.Bind("goSetTransition", func(mode string) {
+		cfg := getConfig()
+		saveConfig(cfg.Username, cfg.Host, cfg.LocalPort, cfg.Password, cfg.AutoReconnect, cfg.ChromeProfile, mode)
 	})
 
 	_ = w.Bind("goStartConnect", func(user, host, localPort, password string, auto bool) bool {
