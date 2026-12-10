@@ -73,8 +73,11 @@ var (
 	appWindow     webview.WebView
 	origWndProc   uintptr
 
+	kernel32                  = syscall.NewLazyDLL("kernel32.dll")
 	user32                    = syscall.NewLazyDLL("user32.dll")
 	dwmapi                    = syscall.NewLazyDLL("dwmapi.dll")
+	procGetModuleHandleW      = kernel32.NewProc("GetModuleHandleW")
+	procLoadImageW            = user32.NewProc("LoadImageW")
 	procGetWindowLongPtrW     = user32.NewProc("GetWindowLongPtrW")
 	procSetWindowLongPtrW     = user32.NewProc("SetWindowLongPtrW")
 	procCallWindowProcW       = user32.NewProc("CallWindowProcW")
@@ -84,6 +87,23 @@ var (
 	procDwmSetWindowAttr      = dwmapi.NewProc("DwmSetWindowAttribute")
 	procDwmExtendFrameIntoCli = dwmapi.NewProc("DwmExtendFrameIntoClientArea")
 )
+
+func applyAppIcon(hwnd uintptr) {
+	const (
+		IMAGE_ICON     = 1
+		LR_DEFAULTSIZE = 0x00000040
+		LR_SHARED      = 0x00008000
+		WM_SETICON     = 0x0080
+		ICON_SMALL     = 0
+		ICON_BIG       = 1
+	)
+	hInst, _, _ := procGetModuleHandleW.Call(0)
+	hIconBig, _, _ := procLoadImageW.Call(hInst, 1, IMAGE_ICON, 0, 0, LR_DEFAULTSIZE|LR_SHARED)
+	if hIconBig != 0 {
+		procSendMessageW.Call(hwnd, WM_SETICON, ICON_BIG, hIconBig)
+		procSendMessageW.Call(hwnd, WM_SETICON, ICON_SMALL, hIconBig)
+	}
+}
 
 func wndProcSubclass(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 	const (
@@ -195,7 +215,7 @@ const htmlUI = `<!DOCTYPE html>
     overflow: hidden;
   }
 
-  /* Custom Titlebar - Simetris 24px kiri & kanan */
+  /* Custom Titlebar */
   .titlebar {
     position: absolute; top: 4px; left: 0; right: 0; height: 38px;
     display: flex; align-items: center; justify-content: space-between;
@@ -757,7 +777,6 @@ func listCustomChromeProfiles() []string {
 		if ignore[name] || strings.HasPrefix(name, "Profile ") || strings.HasPrefix(name, ".") {
 			continue
 		}
-		// Tampilkan folder profil kustom yang memiliki file Preferences atau Local State
 		if _, err := os.Stat(filepath.Join(baseDir, name, "Local State")); err == nil {
 			result = append(result, name)
 		} else if _, err := os.Stat(filepath.Join(baseDir, name, "Default")); err == nil {
@@ -989,6 +1008,7 @@ func main() {
 	w.SetSize(WinWidth, WinHeight, webview.HintFixed)
 
 	hwnd := uintptr(w.Window())
+	applyAppIcon(hwnd)
 	applySmoothDwmRoundedWindow(hwnd)
 
 	_ = w.Bind("goGetConfig", func() Config {
