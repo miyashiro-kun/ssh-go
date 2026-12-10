@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,7 +25,7 @@ import (
 const (
 	ConfigFile = "ssh_config.json"
 	WinWidth   = 350
-	WinHeight  = 530
+	WinHeight  = 548
 )
 
 type Config struct {
@@ -315,12 +316,12 @@ const htmlUI = `<!DOCTYPE html>
   .view { width: 100%; transition: opacity 0.35s ease, transform 0.35s cubic-bezier(0.22,1,0.36,1); }
   .view.hidden { opacity: 0; pointer-events: none; position: absolute; left: 24px; right: 24px; width: auto; transform: translateY(16px) scale(0.97); }
   .conn-view { text-align: center; }
-  .pulse-box { position: relative; width: 74px; height: 74px; margin: 0 auto 12px; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+  .pulse-box { position: relative; width: 72px; height: 72px; margin: 0 auto 10px; display: flex; align-items: center; justify-content: center; cursor: pointer; }
   .ring { position: absolute; width: 100%; height: 100%; border-radius: 50%; background: rgba(16,185,129,0.25); animation: pulse 2s infinite; pointer-events: none; }
   .ring:nth-child(2) { animation-delay: 0.7s; }
   @keyframes pulse { 0% { transform: scale(0.75); opacity: 0.9; } 100% { transform: scale(1.65); opacity: 0; } }
   .check-circle {
-    position: relative; width: 60px; height: 60px; background: var(--success);
+    position: relative; width: 58px; height: 58px; background: var(--success);
     border-radius: 50%; display: flex; align-items: center; justify-content: center;
     box-shadow: 0 8px 20px rgba(16,185,129,0.35); z-index: 2;
     transition: transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.35s ease;
@@ -329,13 +330,42 @@ const htmlUI = `<!DOCTYPE html>
     transform: scale(1.14);
     box-shadow: 0 0 0 6px rgba(16,185,129,0.28), 0 10px 24px rgba(16,185,129,0.45);
   }
-  .check-svg { width: 30px; height: 30px; stroke: #fff; stroke-width: 3.5; stroke-linecap: round; stroke-linejoin: round; fill: none; }
+  .check-svg { width: 29px; height: 29px; stroke: #fff; stroke-width: 3.5; stroke-linecap: round; stroke-linejoin: round; fill: none; }
   .check-path { stroke-dasharray: 48; stroke-dashoffset: 48; }
   .animate-check .check-path { animation: draw 0.5s 0.15s forwards; }
   @keyframes draw { to { stroke-dashoffset: 0; } }
   .status-title { font-size: 18px; font-weight: 700; color: var(--success); margin-bottom: 4px; }
-  .pill { display: inline-block; background: #f1f5f9; padding: 5px 12px; border-radius: 20px; font-size: 11.5px; font-weight: 600; color: var(--muted); margin-bottom: 4px; }
-  .auto-badge { display: inline-block; font-size: 10.5px; font-weight: 600; color: var(--primary); margin-bottom: 12px; }
+  .pill { display: inline-block; background: #f1f5f9; padding: 5px 12px; border-radius: 20px; font-size: 11.5px; font-weight: 600; color: var(--muted); margin-bottom: 5px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* IP Location Pill */
+  .loc-row {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-bottom: 5px;
+  }
+  .loc-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    background: #eff6ff;
+    border: 1px solid #dbeafe;
+    color: #1e40af;
+    padding: 3.5px 11px;
+    border-radius: 20px;
+    font-size: 11px;
+    font-weight: 600;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .loc-pill svg {
+    flex-shrink: 0;
+    color: var(--primary);
+  }
+
+  .auto-badge { display: inline-block; font-size: 10.5px; font-weight: 600; color: var(--primary); margin-bottom: 10px; }
 
   /* Traffic Speed Monitor Card */
   .traffic-card {
@@ -343,7 +373,7 @@ const htmlUI = `<!DOCTYPE html>
     border: 1px solid #e2e8f0;
     border-radius: 16px;
     padding: 10px 12px 8px 12px;
-    margin-bottom: 14px;
+    margin-bottom: 12px;
     box-shadow: 0 2px 10px rgba(15, 23, 42, 0.03);
     width: 100%;
   }
@@ -381,7 +411,7 @@ const htmlUI = `<!DOCTYPE html>
   }
   #speed-canvas {
     width: 100%;
-    height: 92px;
+    height: 88px;
     display: block;
   }
 
@@ -497,6 +527,15 @@ const htmlUI = `<!DOCTYPE html>
     </div>
     <div class="status-title">Terkoneksi</div>
     <div class="pill" id="detail">user@host • 127.0.0.1:1080</div>
+
+    <!-- IP LOCATION SERVER SSH -->
+    <div class="loc-row">
+      <div class="loc-pill" id="server-loc">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+        <span id="loc-text">Mendeteksi lokasi...</span>
+      </div>
+    </div>
+
     <div><span class="auto-badge" id="auto-status-badge">Auto-Reconnect: Aktif</span></div>
 
     <!-- LINE CHART UPLOAD & DOWNLOAD SPEED -->
@@ -568,7 +607,6 @@ const htmlUI = `<!DOCTYPE html>
   let toastTimer = null;
   let holdTimer = null;
 
-  // Data buffer untuk grafik (20 titik = 20 detik terakhir)
   const MAX_POINTS = 20;
   let dlHistory = new Array(MAX_POINTS).fill(0);
   let ulHistory = new Array(MAX_POINTS).fill(0);
@@ -630,11 +668,9 @@ const htmlUI = `<!DOCTYPE html>
     const chartW = rect.width - padLeft - padRight;
     const chartH = rect.height - padTop - padBottom;
 
-    // Skala puncak dinamis minimal 10 KB/s agar kurva rendah tetap proporsional
     const rawMax = Math.max(...dlHistory, ...ulHistory, 10240);
     const maxVal = rawMax * 1.15;
 
-    // 3 Garis grid horizontal tipis + Label sumbu Y (gaya referensi)
     ctx.font = "600 9.5px 'Segoe UI', sans-serif";
     ctx.fillStyle = "#94a3b8";
     ctx.textAlign = "right";
@@ -654,7 +690,6 @@ const htmlUI = `<!DOCTYPE html>
       ctx.fillText(formatAxisLabel(maxVal * lvl), padLeft - 6, y);
     });
 
-    // Label waktu sumbu X (-15s, -10s, -5s, Now)
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
     const xMarks = [
@@ -679,7 +714,6 @@ const htmlUI = `<!DOCTYPE html>
     const ulPts = toPoints(ulHistory);
     const dlPts = toPoints(dlHistory);
 
-    // 1. Garis Putus-putus Abu-abu untuk Upload (UL)
     ctx.save();
     ctx.strokeStyle = "#cbd5e1";
     ctx.lineWidth = 1.8;
@@ -688,7 +722,6 @@ const htmlUI = `<!DOCTYPE html>
     drawSmoothSpline(ctx, ulPts);
     ctx.restore();
 
-    // 2. Garis Gradien Solid (Coral -> Ungu -> Biru) untuk Download (DL)
     ctx.save();
     const grad = ctx.createLinearGradient(padLeft, 0, padLeft + chartW, 0);
     grad.addColorStop(0.0, "#ef6c57");
@@ -715,6 +748,11 @@ const htmlUI = `<!DOCTYPE html>
     if (ulHistory.length > MAX_POINTS) ulHistory.shift();
 
     renderSpeedChart();
+  };
+
+  window.onServerLocationUpdate = (locText) => {
+    const el = document.getElementById('loc-text');
+    if (el) el.textContent = locText || "Lokasi tidak diketahui";
   };
 
   function resetTrafficChart() {
@@ -902,6 +940,7 @@ const htmlUI = `<!DOCTYPE html>
     if (res.status === "ok") {
       activeConnectedPort = port;
       document.getElementById('detail').textContent = u + "@" + h + " • 127.0.0.1:" + port;
+      document.getElementById('loc-text').textContent = "Mendeteksi lokasi...";
       document.getElementById('v-in').classList.add('hidden');
       document.getElementById('v-ok').classList.remove('hidden');
       resetTrafficChart();
@@ -1082,6 +1121,89 @@ func launchChromeWithSocksProfile(profileName, port string) Response {
 	}
 }
 
+func sendLocationUpdate(loc string) {
+	if appWindow == nil {
+		return
+	}
+	locJSON, _ := json.Marshal(loc)
+	appWindow.Dispatch(func() {
+		appWindow.Eval("window.onServerLocationUpdate(" + string(locJSON) + ")")
+	})
+}
+
+func lookupServerLocation(hostInput string) {
+	hostname := strings.TrimSpace(hostInput)
+	if h, _, err := net.SplitHostPort(hostname); err == nil {
+		hostname = h
+	}
+
+	ipAddr := hostname
+	if net.ParseIP(hostname) == nil {
+		ips, err := net.LookupIP(hostname)
+		if err == nil && len(ips) > 0 {
+			for _, ip := range ips {
+				if v4 := ip.To4(); v4 != nil {
+					ipAddr = v4.String()
+					break
+				}
+			}
+			if ipAddr == hostname {
+				ipAddr = ips[0].String()
+			}
+		}
+	}
+
+	client := &http.Client{Timeout: 6 * time.Second}
+
+	// Sumber 1: ipwho.is (HTTPS, tanpa API key)
+	if resp, err := client.Get("https://ipwho.is/" + ipAddr); err == nil {
+		defer resp.Body.Close()
+		var data struct {
+			Success bool   `json:"success"`
+			Country string `json:"country"`
+			Region  string `json:"region"`
+			City    string `json:"city"`
+		}
+		if json.NewDecoder(resp.Body).Decode(&data) == nil && data.Success && data.Country != "" {
+			place := data.City
+			if place == "" {
+				place = data.Region
+			}
+			if place != "" && !strings.EqualFold(place, data.Country) {
+				sendLocationUpdate(data.Country + " - " + place)
+			} else {
+				sendLocationUpdate(data.Country)
+			}
+			return
+		}
+	}
+
+	// Fallback Sumber 2: ip-api.com
+	if resp, err := client.Get("http://ip-api.com/json/" + ipAddr + "?fields=status,country,regionName,city"); err == nil {
+		defer resp.Body.Close()
+		var data struct {
+			Status     string `json:"status"`
+			Country    string `json:"country"`
+			RegionName string `json:"regionName"`
+			City       string `json:"city"`
+		}
+		if json.NewDecoder(resp.Body).Decode(&data) == nil && data.Status == "success" && data.Country != "" {
+			place := data.City
+			if place == "" {
+				place = data.RegionName
+			}
+			if place != "" && !strings.EqualFold(place, data.Country) {
+				sendLocationUpdate(data.Country + " - " + place)
+			} else {
+				sendLocationUpdate(data.Country)
+			}
+			return
+		}
+	}
+
+	sendLocationUpdate("IP: " + ipAddr)
+}
+
 func cleanup(isManual bool) {
 	mu.Lock()
 	defer mu.Unlock()
@@ -1201,6 +1323,9 @@ func connectWorker(user, host, localPort, password string, auto bool, isRetry bo
 	go func() {
 		_ = server.Serve(ln)
 	}()
+
+	// Deteksi lokasi IP server SSH secara asinkron
+	go lookupServerLocation(host)
 
 	// Goroutine pemantau kecepatan Upload & Download tiap 1 detik
 	go func(c *ssh.Client) {
