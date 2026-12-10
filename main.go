@@ -150,7 +150,7 @@ const htmlUI = `<!DOCTYPE html>
     height: 100%;
     border-radius: 20px;
     border: 1.5px solid rgba(148, 163, 184, 0.35);
-    padding: 42px 24px 22px;
+    padding: 46px 24px 22px;
     display: flex;
     flex-direction: column;
     justify-content: center;
@@ -160,24 +160,24 @@ const htmlUI = `<!DOCTYPE html>
 
   /* Custom Titlebar */
   .titlebar {
-    position: absolute; top: 0; left: 0; right: 0; height: 40px;
+    position: absolute; top: 4px; left: 0; right: 0; height: 38px;
     display: flex; align-items: center; justify-content: space-between;
-    padding: 0 12px 0 16px; z-index: 40;
+    padding: 0 20px 0 20px; z-index: 40;
   }
   .drag-zone {
-    flex: 1; height: 100%; display: flex; align-items: center; gap: 6px;
+    flex: 1; height: 100%; display: flex; align-items: center; gap: 7px;
     cursor: grab; font-size: 11.5px; font-weight: 600; color: var(--muted);
   }
   .drag-zone:active { cursor: grabbing; }
   .dot-brand { width: 8px; height: 8px; border-radius: 50%; background: var(--primary); }
-  .win-controls { display: flex; align-items: center; gap: 6px; }
+  .win-controls { display: flex; align-items: center; gap: 6px; margin-right: 2px; }
   .win-btn {
-    width: 28px; height: 28px; border: none; border-radius: 8px;
-    background: transparent; color: var(--muted); display: flex;
+    width: 26px; height: 26px; border: none; border-radius: 8px;
+    background: #f8fafc; color: var(--muted); display: flex;
     align-items: center; justify-content: center; cursor: pointer;
     transition: background 0.18s, color 0.18s, transform 0.15s;
   }
-  .win-btn:hover { background: #f1f5f9; color: var(--text); }
+  .win-btn:hover { background: #e2e8f0; color: var(--text); }
   .win-btn.close:hover { background: #fee2e2; color: var(--danger); }
   .win-btn:active { transform: scale(0.9); }
 
@@ -193,20 +193,9 @@ const htmlUI = `<!DOCTYPE html>
   .field label { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); background: var(--surface); padding: 0 6px; color: var(--muted); font-size: 14px; pointer-events: none; transition: 0.2s; }
   .field input:focus ~ label, .field input:not(:placeholder-shown) ~ label { top: 0; font-size: 11px; font-weight: 600; color: var(--primary); }
 
-  /* Floating Label khusus input yang punya placeholder terlihat (seperti Port 1080) */
-  .field.always-float label {
-    top: 0;
-    font-size: 11px;
-    font-weight: 600;
-    color: var(--muted);
-  }
-  .field.always-float input:focus ~ label {
-    color: var(--primary);
-  }
-  .field input::placeholder {
-    color: #94a3b8;
-    opacity: 1;
-  }
+  .field.always-float label { top: 0; font-size: 11px; font-weight: 600; color: var(--muted); }
+  .field.always-float input:focus ~ label { color: var(--primary); }
+  .field input::placeholder { color: #94a3b8; opacity: 1; }
 
   .action-row { display: flex; align-items: center; gap: 10px; margin-top: 4px; }
   .btn { position: relative; overflow: hidden; flex: 1; padding: 13px 14px; border: none; border-radius: 12px; background: var(--primary); color: #fff; font-size: 14px; font-weight: 600; cursor: pointer; box-shadow: 0 4px 14px rgba(37,99,235,0.3); transition: 0.2s; display: flex; align-items: center; justify-content: center; gap: 8px; }
@@ -258,7 +247,7 @@ const htmlUI = `<!DOCTYPE html>
 
   .backdrop { position: fixed; inset: 0; border-radius: 20px; background: rgba(15,23,42,0.45); backdrop-filter: blur(4px); display: flex; align-items: center; justify-content: center; opacity: 0; pointer-events: none; transition: 0.25s; z-index: 50; padding: 20px; }
   .backdrop.active { opacity: 1; pointer-events: auto; }
-  .dialog { background: var(--surface); width: 100%; max-width: 290px; border-radius: 20px; padding: 22px; box-shadow: 0 20px 35px rgba(0,0,0,0.2); transform: scale(0.88) translateY(10px); transition: 0.28s cubic-bezier(0.34,1.56,0.64,1); }
+  .dialog { background: var(--surface); width: 100%; max-width: 280px; border-radius: 20px; padding: 20px; box-shadow: 0 20px 35px rgba(0,0,0,0.2); transform: scale(0.88) translateY(10px); transition: 0.28s cubic-bezier(0.34,1.56,0.64,1); }
   .backdrop.active .dialog { transform: scale(1) translateY(0); }
   .m-title { font-size: 16px; font-weight: 700; margin-bottom: 6px; }
   .m-desc { font-size: 12.5px; color: var(--muted); margin-bottom: 16px; }
@@ -268,8 +257,33 @@ const htmlUI = `<!DOCTYPE html>
   .btn-sm { padding: 8px 16px; width: auto; flex: none; font-size: 13px; border-radius: 10px; }
   .spinner { width: 16px; height: 16px; border: 2.5px solid rgba(255,255,255,0.35); border-top-color: #fff; border-radius: 50%; animation: spin 0.7s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
-  .toast { position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%) translateY(60px); background: #1e293b; color: #fff; padding: 10px 16px; border-radius: 10px; font-size: 12px; box-shadow: 0 8px 20px rgba(0,0,0,0.2); transition: 0.3s cubic-bezier(0.34,1.56,0.64,1); z-index: 100; max-width: 90%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .toast.show { transform: translateX(-50%) translateY(0); }
+
+  /* Top Floating Alert Toast - Aman dari batas bawah & multi-baris */
+  .toast {
+    position: absolute;
+    top: 46px;
+    left: 20px;
+    right: 20px;
+    background: #1e293b;
+    color: #fff;
+    padding: 10px 14px;
+    border-radius: 12px;
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1.35;
+    text-align: center;
+    box-shadow: 0 10px 25px rgba(15, 23, 42, 0.25);
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(-16px) scale(0.95);
+    transition: opacity 0.25s ease, transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+    z-index: 100;
+    word-wrap: break-word;
+  }
+  .toast.show {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 </style>
 </head>
 <body>
@@ -282,13 +296,16 @@ const htmlUI = `<!DOCTYPE html>
     </div>
     <div class="win-controls">
       <button class="win-btn" title="Minimize" onclick="window.goMinimizeWindow()">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="5" y1="12" x2="19" y2="12"/></svg>
       </button>
       <button class="win-btn close" title="Tutup" onclick="window.goCloseWindow()">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
       </button>
     </div>
   </div>
+
+  <!-- TOP TOAST ALERT -->
+  <div id="toast" class="toast"></div>
 
   <!-- VIEW 1: INPUT -->
   <div id="v-in" class="view">
@@ -343,13 +360,12 @@ const htmlUI = `<!DOCTYPE html>
   </div>
 </div>
 
-<div id="toast" class="toast"></div>
-
 <script>
   let savedPass = "";
   let savedUser = "";
   let savedHost = "";
   let isAuto = false;
+  let toastTimer = null;
 
   document.querySelectorAll('.btn').forEach(b => b.addEventListener('click', e => {
     const c = document.createElement('span'), d = Math.max(b.clientWidth, b.clientHeight), r = b.getBoundingClientRect();
@@ -397,8 +413,11 @@ const htmlUI = `<!DOCTYPE html>
   }
 
   function toast(m) {
-    const t = document.getElementById('toast'); t.textContent = m; t.classList.add('show');
-    setTimeout(() => t.classList.remove('show'), 3200);
+    const t = document.getElementById('toast');
+    t.textContent = m;
+    t.classList.add('show');
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove('show'), 3600);
   }
 
   function handleConnectClick() {
