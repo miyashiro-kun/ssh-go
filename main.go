@@ -67,61 +67,6 @@ type ncCalcSizeParams struct {
 	lppos uintptr
 }
 
-type accentPolicy struct {
-	AccentState   uint32
-	AccentFlags   uint32
-	GradientColor uint32
-	AnimationId   uint32
-}
-
-type windowCompositionAttribData struct {
-	Attrib uint32
-	PvData uintptr
-	CbData uintptr
-}
-
-// COM structs untuk ICoreWebView2Controller2.put_DefaultBackgroundColor
-type guid struct {
-	Data1 uint32
-	Data2 uint16
-	Data3 uint16
-	Data4 [8]byte
-}
-
-type wv2Color struct {
-	A byte
-	R byte
-	G byte
-	B byte
-}
-
-type iUnknownVtbl struct {
-	QueryInterface uintptr
-	AddRef         uintptr
-	Release        uintptr
-}
-
-type iUnknown struct {
-	lpVtbl *iUnknownVtbl
-}
-
-type iCoreWebView2Controller2Vtbl struct {
-	iUnknownVtbl
-	GetDefaultBackgroundColor uintptr
-	PutDefaultBackgroundColor uintptr
-}
-
-type iCoreWebView2Controller2 struct {
-	lpVtbl *iCoreWebView2Controller2Vtbl
-}
-
-var iidICoreWebView2Controller2 = guid{
-	Data1: 0xc97990be,
-	Data2: 0xfe6e,
-	Data3: 0x4278,
-	Data4: [8]byte{0x9a, 0x5c, 0x22, 0x7e, 0xd4, 0x26, 0x3b, 0x87},
-}
-
 // Pembungkus net.Conn untuk menghitung byte Upload (Write) & Download (Read) secara akurat
 type countedConn struct {
 	net.Conn
@@ -170,55 +115,12 @@ var (
 	procSetWindowLongPtrW     = user32.NewProc("SetWindowLongPtrW")
 	procCallWindowProcW       = user32.NewProc("CallWindowProcW")
 	procSetWindowPos          = user32.NewProc("SetWindowPos")
+	procSetLayeredWindowAttrs = user32.NewProc("SetLayeredWindowAttributes")
 	procReleaseCapture        = user32.NewProc("ReleaseCapture")
 	procSendMessageW          = user32.NewProc("SendMessageW")
-	procEnumChildWindows      = user32.NewProc("EnumChildWindows")
 	procDwmSetWindowAttr      = dwmapi.NewProc("DwmSetWindowAttribute")
 	procDwmExtendFrameIntoCli = dwmapi.NewProc("DwmExtendFrameIntoClientArea")
-	procSetWinCompAttr        = user32.NewProc("SetWindowCompositionAttribute")
 )
-
-func comRelease(unk uintptr) {
-	if unk == 0 {
-		return
-	}
-	u := (*iUnknown)(unsafe.Pointer(unk))
-	syscall.SyscallN(u.lpVtbl.Release, unk)
-}
-
-func setWebView2TransparentBackground(hwnd uintptr) {
-	if hwnd == 0 || procEnumChildWindows.Find() != nil {
-		return
-	}
-	// Mencari child window WebView2 yang menyimpan pointer controller di user data / prop bila tersedia,
-	// sekaligus memastikan sheet/frame di dalam hwnd tidak memblokir transparansi.
-	cb := syscall.NewCallback(func(child uintptr, _ uintptr) uintptr {
-		ptr, _, _ := procGetWindowLongPtrW.Call(child, 0)
-		if ptr != 0 {
-			var ctrl2 *iCoreWebView2Controller2
-			u := (*iUnknown)(unsafe.Pointer(ptr))
-			if u != nil && u.lpVtbl != nil && u.lpVtbl.QueryInterface != 0 {
-				hr, _, _ := syscall.SyscallN(
-					u.lpVtbl.QueryInterface,
-					ptr,
-					uintptr(unsafe.Pointer(&iidICoreWebView2Controller2)),
-					uintptr(unsafe.Pointer(&ctrl2)),
-				)
-				if int32(hr) >= 0 && ctrl2 != nil && ctrl2.lpVtbl != nil && ctrl2.lpVtbl.PutDefaultBackgroundColor != 0 {
-					transparent := wv2Color{A: 0, R: 0, G: 0, B: 0}
-					syscall.SyscallN(
-						ctrl2.lpVtbl.PutDefaultBackgroundColor,
-						uintptr(unsafe.Pointer(ctrl2)),
-						*(*uintptr)(unsafe.Pointer(&transparent)),
-					)
-					comRelease(uintptr(unsafe.Pointer(ctrl2)))
-				}
-			}
-		}
-		return 1
-	})
-	procEnumChildWindows.Call(hwnd, cb, 0)
-}
 
 func applyAppIcon(hwnd uintptr) {
 	const (
@@ -265,50 +167,25 @@ func applyWindowBackdropMode(hwnd uintptr, mode string) {
 		return
 	}
 	const (
-		DWMWA_SYSTEMBACKDROP_TYPE = 38
-		DWMSBT_NONE               = 1
-		DWMSBT_TRANSIENTWINDOW    = 3
-		WCA_ACCENT_POLICY         = 19
-		ACCENT_DISABLED           = 0
-		ACCENT_ENABLE_BLURBEHIND  = 3
+		GWL_EXSTYLE = ^uintptr(19) // -20
+		WS_EX_LAYER = 0x00080000
+		LWA_ALPHA   = 0x00000002
 	)
 
-	setWebView2TransparentBackground(hwnd)
-
+	exStyle, _, _ := procGetWindowLongPtrW.Call(hwnd, GWL_EXSTYLE)
 	isGlass := strings.EqualFold(mode, "glass")
 
-	if procDwmSetWindowAttr.Find() == nil {
-		backdropType := uint32(DWMSBT_NONE)
-		if isGlass {
-			backdropType = uint32(DWMSBT_TRANSIENTWINDOW)
+	if isGlass {
+		procSetWindowLongPtrW.Call(hwnd, GWL_EXSTYLE, exStyle|WS_EX_LAYER)
+		if procSetLayeredWindowAttrs.Find() == nil {
+			// Alpha 212 (~83%) agar background Windows tembus jelas dengan nuansa kaca
+			_, _, _ = procSetLayeredWindowAttrs.Call(hwnd, 0, 212, LWA_ALPHA)
 		}
-		_, _, _ = procDwmSetWindowAttr.Call(
-			hwnd,
-			DWMWA_SYSTEMBACKDROP_TYPE,
-			uintptr(unsafe.Pointer(&backdropType)),
-			unsafe.Sizeof(backdropType),
-		)
-	}
-
-	if procSetWinCompAttr.Find() == nil {
-		var policy accentPolicy
-		if isGlass {
-			policy = accentPolicy{
-				AccentState:   ACCENT_ENABLE_BLURBEHIND,
-				AccentFlags:   2,
-				GradientColor: 0x080f172a, // sangat bening agar halaman di belakang tetap terlihat jelas
-			}
-		} else {
-			policy = accentPolicy{
-				AccentState: ACCENT_DISABLED,
-			}
+	} else {
+		if procSetLayeredWindowAttrs.Find() == nil {
+			_, _, _ = procSetLayeredWindowAttrs.Call(hwnd, 0, 255, LWA_ALPHA)
 		}
-		data := windowCompositionAttribData{
-			Attrib: WCA_ACCENT_POLICY,
-			PvData: uintptr(unsafe.Pointer(&policy)),
-			CbData: unsafe.Sizeof(policy),
-		}
-		_, _, _ = procSetWinCompAttr.Call(hwnd, uintptr(unsafe.Pointer(&data)))
+		procSetWindowLongPtrW.Call(hwnd, GWL_EXSTYLE, exStyle&^WS_EX_LAYER)
 	}
 }
 
@@ -404,7 +281,7 @@ const htmlUI = `<!DOCTYPE html>
     --refraction-bottom: rgba(15, 23, 42, 0.4);
   }
 
-  /* TRUE SEE-THROUGH GLASS + CURVED LENS REFRACTION */
+  /* SEE-THROUGH GLASS + CURVED LENS REFRACTION */
   html.glass-mode, body.glass-mode {
     background: transparent !important;
     background-color: transparent !important;
@@ -413,17 +290,17 @@ const htmlUI = `<!DOCTYPE html>
   .card[data-theme="glass"] {
     --surface: transparent;
     --card-bg: transparent;
-    --dialog-bg: rgba(15, 23, 42, 0.24);
-    --input-bg: rgba(255, 255, 255, 0.05);
-    --pill-bg: rgba(255, 255, 255, 0.06);
+    --dialog-bg: rgba(15, 23, 42, 0.45);
+    --input-bg: rgba(15, 23, 42, 0.14);
+    --pill-bg: rgba(15, 23, 42, 0.16);
     --text: #f8fafc;
     --muted: #e2e8f0;
-    --border: rgba(255, 255, 255, 0.36);
+    --border: rgba(255, 255, 255, 0.42);
     --refraction-top: rgba(255, 255, 255, 0.85);
-    --refraction-bottom: rgba(56, 189, 248, 0.45);
+    --refraction-bottom: rgba(125, 211, 252, 0.45);
     background: transparent !important;
-    backdrop-filter: blur(8px) saturate(135%);
-    -webkit-backdrop-filter: blur(8px) saturate(135%);
+    backdrop-filter: blur(6px) saturate(135%);
+    -webkit-backdrop-filter: blur(6px) saturate(135%);
   }
 
   * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', system-ui, sans-serif; user-select: none; }
@@ -451,7 +328,7 @@ const htmlUI = `<!DOCTYPE html>
     transition: background 0.35s ease, color 0.3s ease;
   }
 
-  /* Curved lens refraction SVG distortion & specular curve layer */
+  /* Curved lens refraction SVG distortion & subtle edge refraction layer */
   .refraction-lens-layer {
     position: absolute;
     inset: 0;
@@ -462,10 +339,10 @@ const htmlUI = `<!DOCTYPE html>
     filter: url(#glass-lens-refraction);
     background:
       radial-gradient(ellipse 140% 100% at 50% 45%,
-        rgba(255, 255, 255, 0.05) 0%,
-        rgba(var(--primary-rgb), 0.04) 55%,
-        rgba(255, 255, 255, 0.02) 80%,
-        rgba(125, 211, 252, 0.14) 100%
+        transparent 0%,
+        transparent 62%,
+        rgba(255, 255, 255, 0.04) 84%,
+        rgba(125, 211, 252, 0.12) 100%
       );
   }
   .card[data-theme="glass"] .refraction-lens-layer {
@@ -482,30 +359,30 @@ const htmlUI = `<!DOCTYPE html>
     transition: opacity 0.4s ease;
     box-shadow:
       inset 0 2px 5px rgba(255, 255, 255, 0.65),
-      inset 0 -3px 8px rgba(56, 189, 248, 0.35),
-      inset 3px 0 7px rgba(var(--primary-rgb), 0.22),
-      inset -3px 0 7px rgba(244, 114, 182, 0.18);
+      inset 0 -3px 8px rgba(125, 211, 252, 0.35),
+      inset 2px 0 6px rgba(255, 255, 255, 0.18),
+      inset -2px 0 6px rgba(255, 255, 255, 0.18);
   }
   .card[data-theme="glass"] .refraction-rim {
     opacity: 1;
   }
 
-  /* Curved caustic highlight arc across top glass surface */
+  /* Subtle curved caustic highlight arc across top glass surface */
   .refraction-caustic {
     position: absolute;
-    top: -38%;
+    top: -42%;
     left: -18%;
     width: 136%;
-    height: 68%;
+    height: 62%;
     border-radius: 50%;
     pointer-events: none;
     z-index: 3;
     opacity: 0;
     transition: opacity 0.45s ease;
     background: radial-gradient(ellipse at center,
-      rgba(255, 255, 255, 0.18) 0%,
-      rgba(255, 255, 255, 0.04) 62%,
-      transparent 74%
+      rgba(255, 255, 255, 0.10) 0%,
+      rgba(255, 255, 255, 0.02) 64%,
+      transparent 76%
     );
     transform: rotate(-8deg);
   }
@@ -570,12 +447,12 @@ const htmlUI = `<!DOCTYPE html>
   .header { text-align: center; margin-bottom: 18px; width: 100%; }
   .badge {
     width: 46px; height: 46px;
-    background: rgba(var(--primary-rgb), 0.14);
+    background: rgba(var(--primary-rgb), 0.16);
     color: var(--primary);
     border-radius: 14px; display: inline-flex; align-items: center; justify-content: center;
     margin-bottom: 8px; box-shadow: 0 4px 12px rgba(var(--primary-rgb), 0.16);
     cursor: pointer; position: relative;
-    border: 1px solid rgba(var(--primary-rgb), 0.25);
+    border: 1px solid rgba(var(--primary-rgb), 0.28);
     transition: transform 0.3s cubic-bezier(0.34,1.56,0.64,1), box-shadow 0.3s ease, background 0.25s ease;
   }
   .badge:hover { transform: scale(1.06) rotate(-3deg); }
@@ -623,7 +500,7 @@ const htmlUI = `<!DOCTYPE html>
     font-size: 14px; pointer-events: none; transition: 0.2s; border-radius: 4px;
   }
   .card[data-theme="glass"] .field label {
-    background: rgba(15, 23, 42, 0.35);
+    background: rgba(15, 23, 42, 0.38);
     backdrop-filter: blur(4px);
   }
   .dialog .field label {
@@ -1060,7 +937,7 @@ const htmlUI = `<!DOCTYPE html>
   <defs>
     <filter id="glass-lens-refraction" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB">
       <feImage id="lens-map-img" href="" x="0" y="0" width="350" height="548" result="map" />
-      <feDisplacementMap in="SourceGraphic" in2="map" scale="18" xChannelSelector="R" yChannelSelector="G" />
+      <feDisplacementMap in="SourceGraphic" in2="map" scale="16" xChannelSelector="R" yChannelSelector="G" />
     </filter>
   </defs>
 </svg>
