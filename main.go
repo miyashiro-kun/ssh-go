@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -21,6 +22,9 @@ import (
 	webview "github.com/webview/webview_go"
 	"golang.org/x/crypto/ssh"
 )
+
+//go:embed fx/button.js
+var sakugaButtonJS string
 
 const (
 	ConfigFile = "ssh_config.json"
@@ -195,7 +199,6 @@ func applyWindowBackdropMode(hwnd uintptr, mode string) {
 	if isGlass {
 		procSetWindowLongPtrW.Call(hwnd, GWL_EXSTYLE, exStyle|WS_EX_LAYER)
 		if procSetLayeredWindowAttrs.Find() == nil {
-			// Alpha 218 agar tembus jelas sekaligus mempertahankan efek kaca
 			_, _, _ = procSetLayeredWindowAttrs.Call(hwnd, 0, 218, LWA_ALPHA)
 		}
 		if procSetWinCompAttr.Find() == nil {
@@ -556,6 +559,28 @@ const htmlUI = `<!DOCTYPE html>
   .field input::placeholder { color: var(--muted); opacity: 0.72; }
 
   .action-row { display: flex; align-items: center; gap: 10px; margin-top: 4px; width: 100%; }
+
+  /* Integrasi <sakuga-button> agar selaras dengan layout & tema */
+  sakuga-button#btn-conn {
+    flex: 1;
+    width: 100%;
+    --sakuga-surface: var(--primary);
+    --sakuga-ink: #ffffff;
+    --sakuga-accent: #ff4d4d;
+    --sakuga-accent-cool: #38bdf8;
+    --sakuga-radius: 12px;
+    --sakuga-shadow-color: rgba(var(--primary-rgb), 0.32);
+  }
+  sakuga-button#btn-disc {
+    width: 100%;
+    --sakuga-surface: #dc2626;
+    --sakuga-ink: #ffffff;
+    --sakuga-accent: #fbbf24;
+    --sakuga-accent-cool: #fb7185;
+    --sakuga-radius: 12px;
+    --sakuga-shadow-color: rgba(220, 38, 38, 0.32);
+  }
+
   .btn {
     position: relative; overflow: hidden; flex: 1; padding: 13px 14px;
     border: none; border-radius: 12px; background: var(--primary); color: #fff;
@@ -1033,7 +1058,7 @@ const htmlUI = `<!DOCTYPE html>
       </div>
 
       <div class="action-row">
-        <button id="btn-conn" class="btn" onclick="handleConnectClick()"><span>Connect</span></button>
+        <sakuga-button id="btn-conn" onclick="handleConnectClick()">Connect</sakuga-button>
         <div id="auto-toggle" class="auto-pill" onclick="toggleAuto()" title="Otomatis konek ulang jika terputus">
           <span class="auto-label">AUTO</span>
           <div class="md-switch"></div>
@@ -1081,7 +1106,7 @@ const htmlUI = `<!DOCTYPE html>
         <canvas id="speed-canvas"></canvas>
       </div>
 
-      <button class="btn danger" onclick="doDisconnect()">Putuskan Koneksi</button>
+      <sakuga-button id="btn-disc" variant="secondary" onclick="doDisconnect()">Putuskan Koneksi</sakuga-button>
     </div>
   </div>
 </div>
@@ -1191,6 +1216,9 @@ const htmlUI = `<!DOCTYPE html>
     </div>
   </div>
 </div>
+
+<!-- EMBEDDED fx/button.js -->
+<script>/*__SAKUGA_BUTTON_JS__*/</script>
 
 <script>
   let savedPass = "";
@@ -2072,8 +2100,10 @@ const htmlUI = `<!DOCTYPE html>
   function closeModal() { document.getElementById('modal').classList.remove('active'); }
 
   function setLoad(l, labelText) {
-    const b = document.getElementById('btn-conn'); b.disabled = l;
-    b.innerHTML = l ? '<div class="spinner"></div><span>' + (labelText || 'Menghubungkan...') + '</span>' : '<span>Connect</span>';
+    const b = document.getElementById('btn-conn');
+    if (!b) return;
+    b.disabled = l;
+    b.textContent = l ? (labelText || 'Menghubungkan...') : 'Connect';
   }
 
   function doConnectFromModal() {
@@ -2092,8 +2122,10 @@ const htmlUI = `<!DOCTYPE html>
   }
 
   window.onConnectResult = (res, u, h, port) => {
+    const connBtn = document.getElementById('btn-conn');
     setLoad(false);
     if (res.status === "ok") {
+      if (connBtn && connBtn.done) connBtn.done(0.45);
       activeConnectedPort = port;
       pinLat = null;
       pinLon = null;
@@ -2148,6 +2180,12 @@ const htmlUI = `<!DOCTYPE html>
 </script>
 </body>
 </html>`
+
+func buildFullHTML() string {
+	// Escape penutup tag script agar isi button.js aman di dalam inline <script>
+	safeJS := strings.ReplaceAll(sakugaButtonJS, "</script>", `<\/script>`)
+	return strings.Replace(htmlUI, "/*__SAKUGA_BUTTON_JS__*/", safeJS, 1)
+}
 
 func normalizeTransition(t string) string {
 	switch strings.TrimSpace(t) {
@@ -2727,7 +2765,7 @@ func main() {
 		w.Terminate()
 	})
 
-	w.SetHtml(htmlUI)
+	w.SetHtml(buildFullHTML())
 	w.Run()
 	cleanup(true)
 }
