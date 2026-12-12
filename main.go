@@ -67,6 +67,19 @@ type ncCalcSizeParams struct {
 	lppos uintptr
 }
 
+type accentPolicy struct {
+	AccentState   uint32
+	AccentFlags   uint32
+	GradientColor uint32
+	AnimationId   uint32
+}
+
+type windowCompositionAttribData struct {
+	Attrib uint32
+	PvData uintptr
+	CbData uintptr
+}
+
 // Pembungkus net.Conn untuk menghitung byte Upload (Write) & Download (Read) secara akurat
 type countedConn struct {
 	net.Conn
@@ -120,6 +133,7 @@ var (
 	procSendMessageW          = user32.NewProc("SendMessageW")
 	procDwmSetWindowAttr      = dwmapi.NewProc("DwmSetWindowAttribute")
 	procDwmExtendFrameIntoCli = dwmapi.NewProc("DwmExtendFrameIntoClientArea")
+	procSetWinCompAttr        = user32.NewProc("SetWindowCompositionAttribute")
 )
 
 func applyAppIcon(hwnd uintptr) {
@@ -167,9 +181,12 @@ func applyWindowBackdropMode(hwnd uintptr, mode string) {
 		return
 	}
 	const (
-		GWL_EXSTYLE = ^uintptr(19) // -20
-		WS_EX_LAYER = 0x00080000
-		LWA_ALPHA   = 0x00000002
+		GWL_EXSTYLE              = ^uintptr(19) // -20
+		WS_EX_LAYER              = 0x00080000
+		LWA_ALPHA                = 0x00000002
+		WCA_ACCENT_POLICY        = 19
+		ACCENT_DISABLED          = 0
+		ACCENT_ENABLE_BLURBEHIND = 3
 	)
 
 	exStyle, _, _ := procGetWindowLongPtrW.Call(hwnd, GWL_EXSTYLE)
@@ -178,10 +195,32 @@ func applyWindowBackdropMode(hwnd uintptr, mode string) {
 	if isGlass {
 		procSetWindowLongPtrW.Call(hwnd, GWL_EXSTYLE, exStyle|WS_EX_LAYER)
 		if procSetLayeredWindowAttrs.Find() == nil {
-			// Alpha 212 (~83%) agar background Windows tembus jelas dengan nuansa kaca
-			_, _, _ = procSetLayeredWindowAttrs.Call(hwnd, 0, 212, LWA_ALPHA)
+			// Alpha 218 agar tembus jelas sekaligus mempertahankan efek kaca
+			_, _, _ = procSetLayeredWindowAttrs.Call(hwnd, 0, 218, LWA_ALPHA)
+		}
+		if procSetWinCompAttr.Find() == nil {
+			policy := accentPolicy{
+				AccentState:   ACCENT_ENABLE_BLURBEHIND,
+				AccentFlags:   2,
+				GradientColor: 0x14ffffff,
+			}
+			data := windowCompositionAttribData{
+				Attrib: WCA_ACCENT_POLICY,
+				PvData: uintptr(unsafe.Pointer(&policy)),
+				CbData: unsafe.Sizeof(policy),
+			}
+			_, _, _ = procSetWinCompAttr.Call(hwnd, uintptr(unsafe.Pointer(&data)))
 		}
 	} else {
+		if procSetWinCompAttr.Find() == nil {
+			policy := accentPolicy{AccentState: ACCENT_DISABLED}
+			data := windowCompositionAttribData{
+				Attrib: WCA_ACCENT_POLICY,
+				PvData: uintptr(unsafe.Pointer(&policy)),
+				CbData: unsafe.Sizeof(policy),
+			}
+			_, _, _ = procSetWinCompAttr.Call(hwnd, uintptr(unsafe.Pointer(&data)))
+		}
 		if procSetLayeredWindowAttrs.Find() == nil {
 			_, _, _ = procSetLayeredWindowAttrs.Call(hwnd, 0, 255, LWA_ALPHA)
 		}
@@ -281,7 +320,7 @@ const htmlUI = `<!DOCTYPE html>
     --refraction-bottom: rgba(15, 23, 42, 0.4);
   }
 
-  /* SEE-THROUGH GLASS + CURVED LENS REFRACTION */
+  /* SEE-THROUGH GLASS + FROSTED BLUR + CURVED LENS REFRACTION */
   html.glass-mode, body.glass-mode {
     background: transparent !important;
     background-color: transparent !important;
@@ -289,18 +328,18 @@ const htmlUI = `<!DOCTYPE html>
 
   .card[data-theme="glass"] {
     --surface: transparent;
-    --card-bg: transparent;
-    --dialog-bg: rgba(15, 23, 42, 0.45);
-    --input-bg: rgba(15, 23, 42, 0.14);
-    --pill-bg: rgba(15, 23, 42, 0.16);
+    --card-bg: rgba(255, 255, 255, 0.06);
+    --dialog-bg: rgba(15, 23, 42, 0.48);
+    --input-bg: rgba(255, 255, 255, 0.10);
+    --pill-bg: rgba(255, 255, 255, 0.12);
     --text: #f8fafc;
     --muted: #e2e8f0;
-    --border: rgba(255, 255, 255, 0.42);
-    --refraction-top: rgba(255, 255, 255, 0.85);
-    --refraction-bottom: rgba(125, 211, 252, 0.45);
-    background: transparent !important;
-    backdrop-filter: blur(6px) saturate(135%);
-    -webkit-backdrop-filter: blur(6px) saturate(135%);
+    --border: rgba(255, 255, 255, 0.48);
+    --refraction-top: rgba(255, 255, 255, 0.92);
+    --refraction-bottom: rgba(125, 211, 252, 0.55);
+    background: rgba(255, 255, 255, 0.06) !important;
+    backdrop-filter: blur(14px) saturate(145%);
+    -webkit-backdrop-filter: blur(14px) saturate(145%);
   }
 
   * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', system-ui, sans-serif; user-select: none; }
@@ -328,28 +367,30 @@ const htmlUI = `<!DOCTYPE html>
     transition: background 0.35s ease, color 0.3s ease;
   }
 
-  /* Curved lens refraction SVG distortion & subtle edge refraction layer */
+  /* Curved convex lens refraction layer with radial displacement & curved caustic */
   .refraction-lens-layer {
     position: absolute;
-    inset: 0;
+    inset: -12px;
     pointer-events: none;
     z-index: 2;
     opacity: 0;
     transition: opacity 0.4s ease;
     filter: url(#glass-lens-refraction);
+    backdrop-filter: blur(10px) brightness(1.04) contrast(1.04);
+    -webkit-backdrop-filter: blur(10px) brightness(1.04) contrast(1.04);
     background:
-      radial-gradient(ellipse 140% 100% at 50% 45%,
-        transparent 0%,
-        transparent 62%,
-        rgba(255, 255, 255, 0.04) 84%,
-        rgba(125, 211, 252, 0.12) 100%
+      radial-gradient(ellipse 120% 90% at 50% 42%,
+        rgba(255, 255, 255, 0.08) 0%,
+        rgba(255, 255, 255, 0.03) 52%,
+        rgba(125, 211, 252, 0.11) 78%,
+        rgba(255, 255, 255, 0.22) 100%
       );
   }
   .card[data-theme="glass"] .refraction-lens-layer {
     opacity: 1;
   }
 
-  /* Curved meniscus & rim refraction border */
+  /* Curved meniscus & chromatic rim refraction border */
   .refraction-rim {
     position: absolute;
     inset: 0;
@@ -358,33 +399,33 @@ const htmlUI = `<!DOCTYPE html>
     opacity: 0;
     transition: opacity 0.4s ease;
     box-shadow:
-      inset 0 2px 5px rgba(255, 255, 255, 0.65),
-      inset 0 -3px 8px rgba(125, 211, 252, 0.35),
-      inset 2px 0 6px rgba(255, 255, 255, 0.18),
-      inset -2px 0 6px rgba(255, 255, 255, 0.18);
+      inset 0 2.5px 6px rgba(255, 255, 255, 0.78),
+      inset 0 -4px 10px rgba(125, 211, 252, 0.45),
+      inset 3.5px 0 8px rgba(255, 255, 255, 0.28),
+      inset -3.5px 0 8px rgba(125, 211, 252, 0.28);
   }
   .card[data-theme="glass"] .refraction-rim {
     opacity: 1;
   }
 
-  /* Subtle curved caustic highlight arc across top glass surface */
+  /* Curved caustic highlight arc across upper & lower glass surface */
   .refraction-caustic {
     position: absolute;
-    top: -42%;
-    left: -18%;
-    width: 136%;
-    height: 62%;
-    border-radius: 50%;
+    inset: 0;
     pointer-events: none;
     z-index: 3;
     opacity: 0;
     transition: opacity 0.45s ease;
-    background: radial-gradient(ellipse at center,
-      rgba(255, 255, 255, 0.10) 0%,
-      rgba(255, 255, 255, 0.02) 64%,
-      transparent 76%
-    );
-    transform: rotate(-8deg);
+    background:
+      radial-gradient(ellipse 140% 52% at 50% -6%,
+        rgba(255, 255, 255, 0.22) 0%,
+        rgba(255, 255, 255, 0.06) 58%,
+        transparent 75%
+      ),
+      radial-gradient(ellipse 130% 44% at 50% 106%,
+        rgba(125, 211, 252, 0.18) 0%,
+        transparent 72%
+      );
   }
   .card[data-theme="glass"] .refraction-caustic {
     opacity: 1;
@@ -469,7 +510,7 @@ const htmlUI = `<!DOCTYPE html>
     width: 100%; padding: 12.5px 14px; font-size: 14px;
     border: 1.5px solid var(--border); border-radius: 12px;
     outline: none; background: var(--input-bg); color: var(--text);
-    backdrop-filter: blur(6px);
+    backdrop-filter: blur(8px);
     transition: 0.2s;
   }
   .field select {
@@ -500,8 +541,8 @@ const htmlUI = `<!DOCTYPE html>
     font-size: 14px; pointer-events: none; transition: 0.2s; border-radius: 4px;
   }
   .card[data-theme="glass"] .field label {
-    background: rgba(15, 23, 42, 0.38);
-    backdrop-filter: blur(4px);
+    background: rgba(15, 23, 42, 0.35);
+    backdrop-filter: blur(6px);
   }
   .dialog .field label {
     background: var(--dialog-bg);
@@ -527,7 +568,7 @@ const htmlUI = `<!DOCTYPE html>
   .btn:disabled { background: #64748b; box-shadow: none; cursor: not-allowed; }
   .btn.danger {
     width: 100%; background: rgba(239, 68, 68, 0.22); color: #fca5a5;
-    border: 1px solid rgba(239, 68, 68, 0.38); box-shadow: none; backdrop-filter: blur(6px);
+    border: 1px solid rgba(239, 68, 68, 0.38); box-shadow: none; backdrop-filter: blur(8px);
   }
   .card[data-theme="light"] .btn.danger {
     background: rgba(254, 226, 226, 0.92); color: var(--danger); border-color: transparent;
@@ -538,7 +579,7 @@ const htmlUI = `<!DOCTYPE html>
     display: flex; flex-direction: column; align-items: center; justify-content: center;
     background: var(--input-bg); border: 1.5px solid var(--border); border-radius: 12px;
     padding: 6px 10px; cursor: pointer; transition: border-color 0.2s, background 0.2s; min-width: 78px;
-    backdrop-filter: blur(6px);
+    backdrop-filter: blur(8px);
   }
   .auto-pill.active { border-color: var(--primary); background: rgba(var(--primary-rgb), 0.16); }
   .auto-label { font-size: 10px; font-weight: 700; color: var(--muted); margin-bottom: 4px; letter-spacing: 0.2px; }
@@ -937,7 +978,7 @@ const htmlUI = `<!DOCTYPE html>
   <defs>
     <filter id="glass-lens-refraction" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB">
       <feImage id="lens-map-img" href="" x="0" y="0" width="350" height="548" result="map" />
-      <feDisplacementMap in="SourceGraphic" in2="map" scale="16" xChannelSelector="R" yChannelSelector="G" />
+      <feDisplacementMap in="SourceGraphic" in2="map" scale="26" xChannelSelector="R" yChannelSelector="G" />
     </filter>
   </defs>
 </svg>
@@ -1173,7 +1214,7 @@ const htmlUI = `<!DOCTYPE html>
     "particles", "shred", "vortex", "gravity", "iris"
   ]);
 
-  // Generate radial curved-lens displacement map (R = horizontal bend, G = vertical bend)
+  // Generate strong convex lens displacement map (R = horizontal bend, G = vertical bend)
   function buildCurvedLensDisplacementDataURL(w = 350, h = 548) {
     const c = document.createElement("canvas");
     c.width = w;
@@ -1187,7 +1228,7 @@ const htmlUI = `<!DOCTYPE html>
       for (let x = 0; x < w; x++) {
         const nx = (x / w) * 2 - 1;
         const r2 = nx * nx + ny * ny;
-        const bend = Math.min(1.35, r2 * 0.95);
+        const bend = Math.min(1.85, r2 * 1.45);
         const dx = -nx * bend;
         const dy = -ny * bend;
 
