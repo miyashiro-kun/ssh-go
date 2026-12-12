@@ -67,6 +67,19 @@ type ncCalcSizeParams struct {
 	lppos uintptr
 }
 
+type accentPolicy struct {
+	AccentState   uint32
+	AccentFlags   uint32
+	GradientColor uint32
+	AnimationId   uint32
+}
+
+type windowCompositionAttribData struct {
+	Attrib  uint32
+	PvData  uintptr
+	CbData  uintptr
+}
+
 // Pembungkus net.Conn untuk menghitung byte Upload (Write) & Download (Read) secara akurat
 type countedConn struct {
 	net.Conn
@@ -101,6 +114,7 @@ var (
 	lastPass      string
 	appWindow     webview.WebView
 	origWndProc   uintptr
+	mainHwnd      uintptr
 
 	rxBytesTotal uint64
 	txBytesTotal uint64
@@ -118,6 +132,7 @@ var (
 	procSendMessageW          = user32.NewProc("SendMessageW")
 	procDwmSetWindowAttr      = dwmapi.NewProc("DwmSetWindowAttribute")
 	procDwmExtendFrameIntoCli = dwmapi.NewProc("DwmExtendFrameIntoClientArea")
+	procSetWinCompAttr        = user32.NewProc("SetWindowCompositionAttribute")
 )
 
 func applyAppIcon(hwnd uintptr) {
@@ -160,6 +175,36 @@ func wndProcSubclass(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 	return ret
 }
 
+func applyWindowBackdropMode(hwnd uintptr, mode string) {
+	if hwnd == 0 || procSetWinCompAttr.Find() != nil {
+		return
+	}
+	const (
+		WCA_ACCENT_POLICY           = 19
+		ACCENT_DISABLED             = 0
+		ACCENT_ENABLE_BLURBEHIND    = 3
+		ACCENT_ENABLE_ACRYLICBLURBE = 4
+	)
+	var policy accentPolicy
+	if strings.EqualFold(mode, "glass") {
+		policy = accentPolicy{
+			AccentState:   ACCENT_ENABLE_BLURBEHIND,
+			AccentFlags:   2,
+			GradientColor: 0x260f172a, // alpha tipis agar desktop di belakang tembus & ter-blur
+		}
+	} else {
+		policy = accentPolicy{
+			AccentState: ACCENT_DISABLED,
+		}
+	}
+	data := windowCompositionAttribData{
+		Attrib: WCA_ACCENT_POLICY,
+		PvData: uintptr(unsafe.Pointer(&policy)),
+		CbData: unsafe.Sizeof(policy),
+	}
+	_, _, _ = procSetWinCompAttr.Call(hwnd, uintptr(unsafe.Pointer(&data)))
+}
+
 func applySmoothDwmRoundedWindow(hwnd uintptr) {
 	const (
 		GWL_STYLE        = ^uintptr(15) // -16
@@ -184,7 +229,7 @@ func applySmoothDwmRoundedWindow(hwnd uintptr) {
 	cb := syscall.NewCallback(wndProcSubclass)
 	origWndProc, _, _ = procSetWindowLongPtrW.Call(hwnd, GWLP_WNDPROC, cb)
 
-	m := margins{0, 0, 1, 0}
+	m := margins{-1, -1, -1, -1}
 	procDwmExtendFrameIntoCli.Call(hwnd, uintptr(unsafe.Pointer(&m)))
 
 	cornerPref := uint32(DWMWCP_ROUND)
@@ -236,7 +281,6 @@ const htmlUI = `<!DOCTYPE html>
     --border: #cbd5e1;
     --refraction-top: rgba(255, 255, 255, 0.7);
     --refraction-bottom: rgba(255, 255, 255, 0.2);
-    --refraction-glow: rgba(var(--primary-rgb), 0.14);
   }
 
   /* DARK MODE */
@@ -253,18 +297,24 @@ const htmlUI = `<!DOCTYPE html>
     --refraction-bottom: rgba(15, 23, 42, 0.4);
   }
 
-  /* GLASS + EDGE REFRACTION MODE */
+  /* TRUE TRANSLUCENT GLASS + CURVED LENS REFRACTION */
+  html.glass-mode, body.glass-mode {
+    background: transparent !important;
+  }
+
   .card[data-theme="glass"] {
-    --surface: #0f172a;
-    --card-bg: linear-gradient(155deg, rgba(255,255,255,0.22) 0%, rgba(255,255,255,0.06) 45%, rgba(148,163,184,0.12) 100%);
-    --dialog-bg: rgba(15, 23, 42, 0.78);
-    --input-bg: rgba(255, 255, 255, 0.12);
-    --pill-bg: rgba(255, 255, 255, 0.14);
+    --surface: transparent;
+    --card-bg: rgba(15, 23, 42, 0.14);
+    --dialog-bg: rgba(15, 23, 42, 0.42);
+    --input-bg: rgba(255, 255, 255, 0.09);
+    --pill-bg: rgba(255, 255, 255, 0.11);
     --text: #f8fafc;
-    --muted: #cbd5e1;
-    --border: rgba(255, 255, 255, 0.28);
-    --refraction-top: rgba(255, 255, 255, 0.65);
-    --refraction-bottom: rgba(56, 189, 248, 0.28);
+    --muted: #e2e8f0;
+    --border: rgba(255, 255, 255, 0.34);
+    --refraction-top: rgba(255, 255, 255, 0.78);
+    --refraction-bottom: rgba(56, 189, 248, 0.45);
+    backdrop-filter: blur(18px) saturate(155%);
+    -webkit-backdrop-filter: blur(18px) saturate(155%);
   }
 
   * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', system-ui, sans-serif; user-select: none; }
@@ -276,6 +326,7 @@ const htmlUI = `<!DOCTYPE html>
     margin: 0;
     padding: 0;
     overflow: hidden;
+    transition: background 0.25s ease;
   }
 
   .card {
@@ -291,46 +342,67 @@ const htmlUI = `<!DOCTYPE html>
     transition: background 0.35s ease, color 0.3s ease;
   }
 
-  /* Ambient prism layer for Glass Edge Refraction */
-  .glass-ambient {
+  /* Curved lens refraction SVG distortion & specular curve layer */
+  .refraction-lens-layer {
     position: absolute;
     inset: 0;
     pointer-events: none;
-    z-index: 0;
+    z-index: 2;
     opacity: 0;
-    transition: opacity 0.45s ease;
+    transition: opacity 0.4s ease;
+    filter: url(#glass-lens-refraction);
     background:
-      radial-gradient(circle at 14% 12%, rgba(var(--primary-rgb), 0.36), transparent 52%),
-      radial-gradient(circle at 88% 84%, rgba(56, 189, 248, 0.24), transparent 55%),
-      linear-gradient(135deg, rgba(255,255,255,0.12), rgba(255,255,255,0.02));
+      radial-gradient(ellipse 135% 95% at 50% 42%,
+        rgba(255, 255, 255, 0.14) 0%,
+        rgba(var(--primary-rgb), 0.10) 48%,
+        rgba(255, 255, 255, 0.03) 76%,
+        rgba(125, 211, 252, 0.22) 100%
+      );
   }
-  .card[data-theme="glass"] .glass-ambient {
+  .card[data-theme="glass"] .refraction-lens-layer {
     opacity: 1;
   }
 
-  /* Edge refraction rim overlay */
-  .card[data-theme="glass"]::before {
-    content: "";
+  /* Curved meniscus & rim refraction border */
+  .refraction-rim {
     position: absolute;
     inset: 0;
-    border-radius: 16px;
-    padding: 1.5px;
     pointer-events: none;
-    z-index: 45;
-    background: linear-gradient(
-      135deg,
-      rgba(255, 255, 255, 0.72) 0%,
-      rgba(var(--primary-rgb), 0.35) 28%,
-      rgba(255, 255, 255, 0.08) 52%,
-      rgba(125, 211, 252, 0.45) 78%,
-      rgba(255, 255, 255, 0.65) 100%
-    );
-    -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
-    -webkit-mask-composite: xor;
-    mask-composite: exclude;
+    z-index: 44;
+    opacity: 0;
+    transition: opacity 0.4s ease;
+    border-radius: 16px;
     box-shadow:
-      inset 0 1px 1px rgba(255, 255, 255, 0.65),
-      inset 0 -1px 2px rgba(56, 189, 248, 0.35);
+      inset 0 2px 5px rgba(255, 255, 255, 0.62),
+      inset 0 -3px 8px rgba(56, 189, 248, 0.36),
+      inset 3px 0 7px rgba(var(--primary-rgb), 0.25),
+      inset -3px 0 7px rgba(244, 114, 182, 0.20);
+  }
+  .card[data-theme="glass"] .refraction-rim {
+    opacity: 1;
+  }
+
+  /* Curved caustic highlight arc across top glass surface */
+  .refraction-caustic {
+    position: absolute;
+    top: -38%;
+    left: -18%;
+    width: 136%;
+    height: 68%;
+    border-radius: 50%;
+    pointer-events: none;
+    z-index: 3;
+    opacity: 0;
+    transition: opacity 0.45s ease;
+    background: radial-gradient(ellipse at center,
+      rgba(255, 255, 255, 0.24) 0%,
+      rgba(255, 255, 255, 0.06) 62%,
+      transparent 74%
+    );
+    transform: rotate(-8deg);
+  }
+  .card[data-theme="glass"] .refraction-caustic {
+    opacity: 1;
   }
 
   /* Wireframe Globe Background (aktif saat terkoneksi) */
@@ -340,7 +412,7 @@ const htmlUI = `<!DOCTYPE html>
     width: 100%;
     height: 100%;
     pointer-events: none;
-    z-index: 1;
+    z-index: 4;
     opacity: 0;
     transition: opacity 0.65s ease;
   }
@@ -380,28 +452,28 @@ const htmlUI = `<!DOCTYPE html>
     width: 26px; height: 26px; border: none; border-radius: 8px;
     background: var(--pill-bg); color: var(--muted); display: flex;
     align-items: center; justify-content: center; cursor: pointer;
-    backdrop-filter: blur(8px);
+    backdrop-filter: blur(10px);
     transition: background 0.18s, color 0.18s, transform 0.15s;
   }
-  .win-btn:hover { background: rgba(var(--primary-rgb), 0.16); color: var(--text); }
-  .win-btn.close:hover { background: rgba(239, 68, 68, 0.2); color: var(--danger); }
+  .win-btn:hover { background: rgba(var(--primary-rgb), 0.2); color: var(--text); }
+  .win-btn.close:hover { background: rgba(239, 68, 68, 0.25); color: var(--danger); }
   .win-btn:active { transform: scale(0.9); }
 
   .header { text-align: center; margin-bottom: 18px; width: 100%; }
   .badge {
     width: 46px; height: 46px;
-    background: rgba(var(--primary-rgb), 0.12);
+    background: rgba(var(--primary-rgb), 0.14);
     color: var(--primary);
     border-radius: 14px; display: inline-flex; align-items: center; justify-content: center;
-    margin-bottom: 8px; box-shadow: 0 4px 12px rgba(var(--primary-rgb), 0.15);
+    margin-bottom: 8px; box-shadow: 0 4px 12px rgba(var(--primary-rgb), 0.16);
     cursor: pointer; position: relative;
-    border: 1px solid rgba(var(--primary-rgb), 0.22);
+    border: 1px solid rgba(var(--primary-rgb), 0.25);
     transition: transform 0.3s cubic-bezier(0.34,1.56,0.64,1), box-shadow 0.3s ease, background 0.25s ease;
   }
   .badge:hover { transform: scale(1.06) rotate(-3deg); }
   .badge.holding {
     transform: scale(1.16);
-    background: rgba(var(--primary-rgb), 0.22);
+    background: rgba(var(--primary-rgb), 0.24);
     box-shadow: 0 0 0 6px rgba(var(--primary-rgb), 0.22), 0 8px 20px rgba(var(--primary-rgb), 0.32);
   }
   h2 { font-size: 18px; font-weight: 700; color: var(--text); }
@@ -412,6 +484,7 @@ const htmlUI = `<!DOCTYPE html>
     width: 100%; padding: 12.5px 14px; font-size: 14px;
     border: 1.5px solid var(--border); border-radius: 12px;
     outline: none; background: var(--input-bg); color: var(--text);
+    backdrop-filter: blur(8px);
     transition: 0.2s;
   }
   .field select {
@@ -425,17 +498,25 @@ const htmlUI = `<!DOCTYPE html>
     background-position: right 12px center;
   }
   .field select option {
-    background: var(--dialog-bg);
-    color: var(--text);
+    background: #0f172a;
+    color: #f8fafc;
+  }
+  .card[data-theme="light"] .field select option {
+    background: #ffffff;
+    color: #0f172a;
   }
   .field input:focus, .field select:focus {
     border-color: var(--primary);
-    box-shadow: 0 0 0 3px rgba(var(--primary-rgb), 0.18);
+    box-shadow: 0 0 0 3px rgba(var(--primary-rgb), 0.2);
   }
   .field label {
     position: absolute; left: 12px; top: 50%; transform: translateY(-50%);
     background: var(--card-bg); padding: 0 6px; color: var(--muted);
     font-size: 14px; pointer-events: none; transition: 0.2s; border-radius: 4px;
+  }
+  .card[data-theme="glass"] .field label {
+    background: rgba(15, 23, 42, 0.55);
+    backdrop-filter: blur(6px);
   }
   .dialog .field label {
     background: var(--dialog-bg);
@@ -446,7 +527,7 @@ const htmlUI = `<!DOCTYPE html>
 
   .field.always-float label { top: 0; font-size: 11px; font-weight: 600; color: var(--muted); }
   .field.always-float input:focus ~ label, .field.always-float select:focus ~ label { color: var(--primary); }
-  .field input::placeholder { color: var(--muted); opacity: 0.7; }
+  .field input::placeholder { color: var(--muted); opacity: 0.72; }
 
   .action-row { display: flex; align-items: center; gap: 10px; margin-top: 4px; width: 100%; }
   .btn {
@@ -460,20 +541,21 @@ const htmlUI = `<!DOCTYPE html>
   .btn:active { transform: scale(0.98); }
   .btn:disabled { background: #64748b; box-shadow: none; cursor: not-allowed; }
   .btn.danger {
-    width: 100%; background: rgba(239, 68, 68, 0.16); color: #f87171;
-    border: 1px solid rgba(239, 68, 68, 0.3); box-shadow: none; backdrop-filter: blur(6px);
+    width: 100%; background: rgba(239, 68, 68, 0.18); color: #fca5a5;
+    border: 1px solid rgba(239, 68, 68, 0.34); box-shadow: none; backdrop-filter: blur(8px);
   }
   .card[data-theme="light"] .btn.danger {
     background: rgba(254, 226, 226, 0.92); color: var(--danger); border-color: transparent;
   }
-  .btn.danger:hover { background: rgba(239, 68, 68, 0.26); }
+  .btn.danger:hover { background: rgba(239, 68, 68, 0.28); }
 
   .auto-pill {
     display: flex; flex-direction: column; align-items: center; justify-content: center;
     background: var(--input-bg); border: 1.5px solid var(--border); border-radius: 12px;
     padding: 6px 10px; cursor: pointer; transition: border-color 0.2s, background 0.2s; min-width: 78px;
+    backdrop-filter: blur(8px);
   }
-  .auto-pill.active { border-color: var(--primary); background: rgba(var(--primary-rgb), 0.14); }
+  .auto-pill.active { border-color: var(--primary); background: rgba(var(--primary-rgb), 0.16); }
   .auto-label { font-size: 10px; font-weight: 700; color: var(--muted); margin-bottom: 4px; letter-spacing: 0.2px; }
   .auto-pill.active .auto-label { color: var(--primary); }
   .md-switch { position: relative; width: 34px; height: 18px; background: #64748b; border-radius: 20px; transition: background 0.25s; }
@@ -603,7 +685,7 @@ const htmlUI = `<!DOCTYPE html>
   @keyframes draw { to { stroke-dashoffset: 0; } }
   .status-title { font-size: 18px; font-weight: 700; color: var(--success); margin-bottom: 4px; }
   .pill {
-    display: inline-block; background: var(--pill-bg); backdrop-filter: blur(8px);
+    display: inline-block; background: var(--pill-bg); backdrop-filter: blur(10px);
     border: 1px solid var(--border); padding: 5px 12px; border-radius: 20px;
     font-size: 11.5px; font-weight: 600; color: var(--muted); margin-bottom: 5px;
     max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -620,9 +702,9 @@ const htmlUI = `<!DOCTYPE html>
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    background: rgba(var(--primary-rgb), 0.12);
-    backdrop-filter: blur(8px);
-    border: 1px solid rgba(var(--primary-rgb), 0.28);
+    background: rgba(var(--primary-rgb), 0.16);
+    backdrop-filter: blur(10px);
+    border: 1px solid rgba(var(--primary-rgb), 0.32);
     color: var(--text);
     padding: 3.5px 11px;
     border-radius: 20px;
@@ -641,20 +723,21 @@ const htmlUI = `<!DOCTYPE html>
   .auto-badge {
     display: inline-block; font-size: 10.5px; font-weight: 600; color: var(--primary);
     margin-bottom: 10px; background: var(--pill-bg); border: 1px solid var(--border);
-    padding: 1.5px 9px; border-radius: 10px;
+    padding: 1.5px 9px; border-radius: 10px; backdrop-filter: blur(8px);
   }
 
   /* Traffic Speed Monitor Card - Muncul 2 detik setelah transisi dengan fade */
   .traffic-card {
     background: var(--pill-bg);
-    backdrop-filter: blur(12px);
+    backdrop-filter: blur(14px);
     border: 1px solid var(--border);
     border-radius: 16px;
     padding: 10px 12px 8px 12px;
     margin-bottom: 12px;
     box-shadow:
-      0 4px 14px rgba(15, 23, 42, 0.08),
-      inset 0 1px 0 var(--refraction-top);
+      0 6px 18px rgba(15, 23, 42, 0.14),
+      inset 0 1.5px 1px var(--refraction-top),
+      inset 0 -1.5px 2px var(--refraction-bottom);
     width: 100%;
     opacity: 0;
     transform: translateY(8px);
@@ -704,17 +787,18 @@ const htmlUI = `<!DOCTYPE html>
     display: block;
   }
 
-  .backdrop { position: fixed; inset: 0; background: rgba(2,6,23,0.55); backdrop-filter: blur(6px); display: flex; align-items: center; justify-content: center; opacity: 0; pointer-events: none; transition: 0.25s; z-index: 50; padding: 18px; }
+  .backdrop { position: fixed; inset: 0; background: rgba(2,6,23,0.45); backdrop-filter: blur(6px); display: flex; align-items: center; justify-content: center; opacity: 0; pointer-events: none; transition: 0.25s; z-index: 50; padding: 18px; }
   .backdrop.active { opacity: 1; pointer-events: auto; }
   .dialog {
     background: var(--dialog-bg);
-    backdrop-filter: blur(16px);
+    backdrop-filter: blur(18px);
     color: var(--text);
     width: 100%; max-width: 302px; border-radius: 20px; padding: 18px;
     border: 1px solid var(--border);
     box-shadow:
-      0 20px 35px rgba(0,0,0,0.32),
-      inset 0 1px 0 var(--refraction-top);
+      0 20px 35px rgba(0,0,0,0.35),
+      inset 0 1.5px 1px var(--refraction-top),
+      inset 0 -1.5px 2px var(--refraction-bottom);
     transform: scale(0.88) translateY(10px);
     transition: 0.28s cubic-bezier(0.34,1.56,0.64,1);
     max-height: 92vh;
@@ -725,7 +809,7 @@ const htmlUI = `<!DOCTYPE html>
   .m-desc { font-size: 11.5px; color: var(--muted); margin-bottom: 12px; line-height: 1.35; }
   .m-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
   .btn-text { background: transparent; border: none; padding: 8px 12px; border-radius: 10px; font-size: 13px; font-weight: 600; color: var(--muted); cursor: pointer; }
-  .btn-text:hover { background: rgba(var(--primary-rgb), 0.12); color: var(--text); }
+  .btn-text:hover { background: rgba(var(--primary-rgb), 0.14); color: var(--text); }
   .btn-sm { padding: 8px 14px; width: auto; flex: none; font-size: 13px; border-radius: 10px; }
   .spinner { width: 16px; height: 16px; border: 2.5px solid rgba(255,255,255,0.35); border-top-color: #fff; border-radius: 50%; animation: spin 0.7s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
@@ -758,7 +842,7 @@ const htmlUI = `<!DOCTYPE html>
   }
   .mode-btn.active {
     border-color: var(--primary);
-    background: rgba(var(--primary-rgb), 0.16);
+    background: rgba(var(--primary-rgb), 0.18);
     color: var(--primary);
   }
   .md-swatches {
@@ -775,7 +859,7 @@ const htmlUI = `<!DOCTYPE html>
     border: 2px solid transparent;
     cursor: pointer;
     transition: transform 0.18s, border-color 0.18s;
-    box-shadow: 0 2px 6px rgba(0,0,0,0.18);
+    box-shadow: 0 2px 6px rgba(0,0,0,0.22);
   }
   .swatch:hover { transform: scale(1.12); }
   .swatch.selected {
@@ -823,8 +907,8 @@ const htmlUI = `<!DOCTYPE html>
     display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; max-height: 62px; overflow-y: auto;
   }
   .p-chip {
-    background: rgba(var(--primary-rgb), 0.12); color: var(--primary);
-    border: 1px solid rgba(var(--primary-rgb), 0.28);
+    background: rgba(var(--primary-rgb), 0.14); color: var(--primary);
+    border: 1px solid rgba(var(--primary-rgb), 0.3);
     padding: 3px 9px; border-radius: 8px; font-size: 11px; font-weight: 600;
     cursor: pointer; transition: 0.15s;
   }
@@ -863,9 +947,21 @@ const htmlUI = `<!DOCTYPE html>
 </style>
 </head>
 <body>
+<!-- SVG RADIAL CURVED LENS REFRACTION MAP -->
+<svg width="0" height="0" style="position:absolute;pointer-events:none" aria-hidden="true">
+  <defs>
+    <filter id="glass-lens-refraction" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB">
+      <feImage id="lens-map-img" href="" x="0" y="0" width="350" height="548" result="map" />
+      <feDisplacementMap in="SourceGraphic" in2="map" scale="18" xChannelSelector="R" yChannelSelector="G" />
+    </filter>
+  </defs>
+</svg>
+
 <div class="card" id="main-card" data-trans="cube" data-theme="light">
-  <!-- GLASS AMBIENT LAYER -->
-  <div class="glass-ambient"></div>
+  <!-- CURVED LENS REFRACTION LAYERS -->
+  <div class="refraction-lens-layer"></div>
+  <div class="refraction-caustic"></div>
+  <div class="refraction-rim"></div>
 
   <!-- 3D WIREFRAME GLOBE BACKGROUND -->
   <canvas id="globe-bg"></canvas>
@@ -1092,6 +1188,38 @@ const htmlUI = `<!DOCTYPE html>
     "particles", "shred", "vortex", "gravity", "iris"
   ]);
 
+  // Generate radial curved-lens displacement map (R = horizontal bend, G = vertical bend)
+  function buildCurvedLensDisplacementDataURL(w = 350, h = 548) {
+    const c = document.createElement("canvas");
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext("2d");
+    const img = ctx.createImageData(w, h);
+    const d = img.data;
+
+    for (let y = 0; y < h; y++) {
+      const ny = (y / h) * 2 - 1;
+      for (let x = 0; x < w; x++) {
+        const nx = (x / w) * 2 - 1;
+        const r2 = nx * nx + ny * ny;
+        // Curved barrel/meniscus bend stronger near curved rim & edges
+        const bend = Math.min(1.35, r2 * 0.95);
+        const dx = -nx * bend;
+        const dy = -ny * bend;
+
+        const rVal = Math.max(0, Math.min(255, Math.round(128 + dx * 127)));
+        const gVal = Math.max(0, Math.min(255, Math.round(128 + dy * 127)));
+        const idx = (y * w + x) * 4;
+        d[idx] = rVal;
+        d[idx + 1] = gVal;
+        d[idx + 2] = 128;
+        d[idx + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    return c.toDataURL("image/png");
+  }
+
   function hexToRgb(hex) {
     const clean = (hex || "#2563eb").replace("#", "");
     if (clean.length !== 6) return { r: 37, g: 99, b: 235 };
@@ -1116,6 +1244,14 @@ const htmlUI = `<!DOCTYPE html>
 
     const card = document.getElementById("main-card");
     if (card) card.setAttribute("data-theme", savedThemeMode);
+
+    const isGlass = savedThemeMode === "glass";
+    document.documentElement.classList.toggle("glass-mode", isGlass);
+    document.body.classList.toggle("glass-mode", isGlass);
+
+    if (window.goSetWindowBackdrop) {
+      window.goSetWindowBackdrop(savedThemeMode);
+    }
 
     ["light", "dark", "glass"].forEach(m => {
       const btn = document.getElementById("mode-" + m);
@@ -1392,7 +1528,7 @@ const htmlUI = `<!DOCTYPE html>
 
     ctx.beginPath();
     ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-    ctx.strokeStyle = "rgba(" + gr + "," + gg + "," + gb + ",0.28)";
+    ctx.strokeStyle = "rgba(" + gr + "," + gg + "," + gb + ",0.32)";
     ctx.lineWidth = 1.1;
     ctx.stroke();
 
@@ -1408,7 +1544,7 @@ const htmlUI = `<!DOCTYPE html>
           started = false;
         }
       }
-      ctx.strokeStyle = lat === 0 ? "rgba(" + gr + "," + gg + "," + gb + ",0.20)" : "rgba(" + gr + "," + gg + "," + gb + ",0.12)";
+      ctx.strokeStyle = lat === 0 ? "rgba(" + gr + "," + gg + "," + gb + ",0.22)" : "rgba(" + gr + "," + gg + "," + gb + ",0.14)";
       ctx.lineWidth = lat === 0 ? 1.0 : 0.7;
       ctx.stroke();
     }
@@ -1425,7 +1561,7 @@ const htmlUI = `<!DOCTYPE html>
           started = false;
         }
       }
-      ctx.strokeStyle = "rgba(" + gr + "," + gg + "," + gb + ",0.12)";
+      ctx.strokeStyle = "rgba(" + gr + "," + gg + "," + gb + ",0.14)";
       ctx.lineWidth = 0.7;
       ctx.stroke();
     }
@@ -1444,7 +1580,7 @@ const htmlUI = `<!DOCTYPE html>
           started = false;
         }
       }
-      ctx.strokeStyle = "rgba(" + gr + "," + gg + "," + gb + ",0.36)";
+      ctx.strokeStyle = "rgba(" + gr + "," + gg + "," + gb + ",0.40)";
       ctx.lineWidth = 1.15;
       ctx.stroke();
     });
@@ -1492,7 +1628,7 @@ const htmlUI = `<!DOCTYPE html>
 
         if (pinLabel) {
           ctx.font = "700 9.5px 'Segoe UI', sans-serif";
-          ctx.fillStyle = savedThemeMode === "light" ? "rgba(30, 64, 175, 0.85)" : "rgba(226, 232, 240, 0.9)";
+          ctx.fillStyle = savedThemeMode === "light" ? "rgba(30, 64, 175, 0.85)" : "rgba(248, 250, 252, 0.92)";
           ctx.textAlign = "left";
           ctx.textBaseline = "middle";
           ctx.fillText(pinLabel, p.x + 9, pinTopY);
@@ -1743,6 +1879,11 @@ const htmlUI = `<!DOCTYPE html>
   }
 
   window.addEventListener('DOMContentLoaded', async () => {
+    const lensImg = document.getElementById("lens-map-img");
+    if (lensImg) {
+      lensImg.setAttribute("href", buildCurvedLensDisplacementDataURL(350, 548));
+    }
+
     if (window.goGetConfig) {
       const c = await window.goGetConfig();
       if (c.username) { document.getElementById('user').value = c.username; savedUser = c.username; }
@@ -2490,8 +2631,12 @@ func main() {
 	w.SetSize(WinWidth, WinHeight, webview.HintFixed)
 
 	hwnd := uintptr(w.Window())
+	mainHwnd = hwnd
 	applyAppIcon(hwnd)
 	applySmoothDwmRoundedWindow(hwnd)
+
+	initCfg := getConfig()
+	applyWindowBackdropMode(hwnd, initCfg.ThemeMode)
 
 	_ = w.Bind("goGetConfig", func() Config {
 		cfg := getConfig()
@@ -2499,6 +2644,10 @@ func main() {
 		autoReconnect = cfg.AutoReconnect
 		mu.Unlock()
 		return cfg
+	})
+
+	_ = w.Bind("goSetWindowBackdrop", func(mode string) {
+		applyWindowBackdropMode(mainHwnd, mode)
 	})
 
 	_ = w.Bind("goSetAutoReconnect", func(enabled bool) {
@@ -2521,6 +2670,7 @@ func main() {
 		cfg.GlobeColor = globeCol
 		cfg.ChartColor = chartCol
 		saveConfigFromStruct(cfg)
+		applyWindowBackdropMode(mainHwnd, mode)
 	})
 
 	_ = w.Bind("goStartConnect", func(user, host, localPort, password string, auto bool) bool {
