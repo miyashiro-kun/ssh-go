@@ -258,6 +258,21 @@ const htmlUI = `<!DOCTYPE html>
     opacity: 1;
   }
 
+  /* Particle Burst Overlay Canvas (untuk mode transisi particles) */
+  #particle-fx {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 25;
+    opacity: 0;
+    transition: opacity 0.2s ease;
+  }
+  #particle-fx.active {
+    opacity: 1;
+  }
+
   /* Custom Titlebar - Simetris 24px kiri & kanan */
   .titlebar {
     position: absolute; top: 4px; left: 0; right: 0; height: 38px;
@@ -282,15 +297,26 @@ const htmlUI = `<!DOCTYPE html>
   .win-btn.close:hover { background: #fee2e2; color: var(--danger); }
   .win-btn:active { transform: scale(0.9); }
 
-  .header { text-align: center; margin-bottom: 16px; width: 100%; }
-  .badge { width: 42px; height: 42px; background: #eff6ff; color: var(--primary); border-radius: 14px; display: inline-flex; align-items: center; justify-content: center; margin-bottom: 7px; box-shadow: 0 4px 12px rgba(37,99,235,0.12); transition: transform 0.3s cubic-bezier(0.34,1.56,0.64,1); }
-  .badge:hover { transform: scale(1.08) rotate(-4deg); }
+  .header { text-align: center; margin-bottom: 18px; width: 100%; }
+  .badge {
+    width: 46px; height: 46px; background: #eff6ff; color: var(--primary);
+    border-radius: 14px; display: inline-flex; align-items: center; justify-content: center;
+    margin-bottom: 8px; box-shadow: 0 4px 12px rgba(37,99,235,0.12);
+    cursor: pointer; position: relative;
+    transition: transform 0.3s cubic-bezier(0.34,1.56,0.64,1), box-shadow 0.3s ease, background 0.25s ease;
+  }
+  .badge:hover { transform: scale(1.06) rotate(-3deg); }
+  .badge.holding {
+    transform: scale(1.16);
+    background: #dbeafe;
+    box-shadow: 0 0 0 6px rgba(37,99,235,0.22), 0 8px 20px rgba(37,99,235,0.32);
+  }
   h2 { font-size: 18px; font-weight: 700; }
   .sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
 
-  .field { position: relative; margin-bottom: 13px; width: 100%; }
+  .field { position: relative; margin-bottom: 14px; width: 100%; }
   .field input, .field select {
-    width: 100%; padding: 12px 14px; font-size: 13.5px;
+    width: 100%; padding: 12.5px 14px; font-size: 14px;
     border: 1.5px solid var(--border); border-radius: 12px;
     outline: none; background: var(--surface); color: var(--text);
     transition: 0.2s;
@@ -306,15 +332,15 @@ const htmlUI = `<!DOCTYPE html>
     background-position: right 12px center;
   }
   .field input:focus, .field select:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(37,99,235,0.15); }
-  .field label { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); background: var(--surface); padding: 0 6px; color: var(--muted); font-size: 13.5px; pointer-events: none; transition: 0.2s; }
+  .field label { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); background: var(--surface); padding: 0 6px; color: var(--muted); font-size: 14px; pointer-events: none; transition: 0.2s; }
   .field input:focus ~ label, .field input:not(:placeholder-shown) ~ label { top: 0; font-size: 11px; font-weight: 600; color: var(--primary); }
 
   .field.always-float label { top: 0; font-size: 11px; font-weight: 600; color: var(--muted); }
   .field.always-float input:focus ~ label, .field.always-float select:focus ~ label { color: var(--primary); }
   .field input::placeholder { color: #94a3b8; opacity: 1; }
 
-  .action-row { display: flex; align-items: center; gap: 10px; margin-top: 2px; width: 100%; }
-  .btn { position: relative; overflow: hidden; flex: 1; padding: 12.5px 14px; border: none; border-radius: 12px; background: var(--primary); color: #fff; font-size: 14px; font-weight: 600; cursor: pointer; box-shadow: 0 4px 14px rgba(37,99,235,0.3); transition: 0.2s; display: flex; align-items: center; justify-content: center; gap: 8px; }
+  .action-row { display: flex; align-items: center; gap: 10px; margin-top: 4px; width: 100%; }
+  .btn { position: relative; overflow: hidden; flex: 1; padding: 13px 14px; border: none; border-radius: 12px; background: var(--primary); color: #fff; font-size: 14px; font-weight: 600; cursor: pointer; box-shadow: 0 4px 14px rgba(37,99,235,0.3); transition: 0.2s; display: flex; align-items: center; justify-content: center; gap: 8px; }
   .btn:hover { background: var(--primary-h); }
   .btn:active { transform: scale(0.98); }
   .btn:disabled { background: #94a3b8; box-shadow: none; cursor: not-allowed; }
@@ -324,7 +350,7 @@ const htmlUI = `<!DOCTYPE html>
   .auto-pill {
     display: flex; flex-direction: column; align-items: center; justify-content: center;
     background: #f8fafc; border: 1.5px solid var(--border); border-radius: 12px;
-    padding: 5px 10px; cursor: pointer; transition: border-color 0.2s, background 0.2s; min-width: 78px;
+    padding: 6px 10px; cursor: pointer; transition: border-color 0.2s, background 0.2s; min-width: 78px;
   }
   .auto-pill.active { border-color: var(--primary); background: #eff6ff; }
   .auto-label { font-size: 10px; font-weight: 700; color: var(--muted); margin-bottom: 4px; letter-spacing: 0.2px; }
@@ -338,18 +364,18 @@ const htmlUI = `<!DOCTYPE html>
   .auto-pill.active .md-switch { background: var(--primary); }
   .auto-pill.active .md-switch::after { transform: translateX(16px); }
 
-  .edit-pass-link { text-align: right; margin-top: 8px; width: 100%; }
+  .edit-pass-link { text-align: right; margin-top: 10px; width: 100%; }
   .edit-pass-link span { font-size: 11.5px; color: var(--muted); cursor: pointer; font-weight: 600; }
   .edit-pass-link span:hover { color: var(--primary); text-decoration: underline; }
 
   span.ripple { position: absolute; border-radius: 50%; transform: scale(0); animation: ripple 0.6s linear; background: rgba(255,255,255,0.45); pointer-events: none; }
   @keyframes ripple { to { transform: scale(4); opacity: 0; } }
 
-  /* 3D STAGE & 8 MODE TRANSISI HALAMAN */
+  /* 3D STAGE & 13 MODE TRANSISI HALAMAN */
   .stage-3d {
     position: relative;
     width: 100%;
-    perspective: 1050px;
+    perspective: 1100px;
     z-index: 10;
   }
   .view {
@@ -357,8 +383,8 @@ const htmlUI = `<!DOCTYPE html>
     backface-visibility: hidden;
     -webkit-backface-visibility: hidden;
     transform-style: preserve-3d;
-    will-change: transform, opacity, filter;
-    transition: transform 0.58s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.44s ease, filter 0.44s ease;
+    will-change: transform, opacity, filter, clip-path;
+    transition: transform 0.6s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.45s ease, filter 0.45s ease, clip-path 0.58s cubic-bezier(0.22, 1, 0.36, 1);
   }
   .view.hidden {
     opacity: 0;
@@ -370,44 +396,70 @@ const htmlUI = `<!DOCTYPE html>
   }
 
   /* 1. CUBE */
-  .card[data-trans="cube"] .view:not(.hidden) { transform: rotateY(0deg) scale(1); filter: none; }
+  .card[data-trans="cube"] .view:not(.hidden) { transform: rotateY(0deg) scale(1); filter: none; clip-path: none; }
   .card[data-trans="cube"] #v-in.hidden { transform: translateX(-40%) rotateY(-74deg) scale(0.92); transform-origin: right center; }
   .card[data-trans="cube"] #v-ok.hidden { transform: translateX(40%) rotateY(74deg) scale(0.92); transform-origin: left center; }
 
   /* 2. STACK */
-  .card[data-trans="stack"] .view:not(.hidden) { transform: translateY(0) scale(1); filter: none; }
+  .card[data-trans="stack"] .view:not(.hidden) { transform: translateY(0) scale(1); filter: none; clip-path: none; }
   .card[data-trans="stack"] #v-in.hidden { transform: translateY(-28px) scale(0.89); }
   .card[data-trans="stack"] #v-ok.hidden { transform: translateY(42px) scale(0.94); }
 
   /* 3. BOOK FLIP */
-  .card[data-trans="flip"] .view:not(.hidden) { transform: rotateY(0deg); filter: none; }
+  .card[data-trans="flip"] .view:not(.hidden) { transform: rotateY(0deg); filter: none; clip-path: none; }
   .card[data-trans="flip"] #v-in.hidden { transform: rotateY(-95deg); transform-origin: left center; }
   .card[data-trans="flip"] #v-ok.hidden { transform: rotateY(95deg); transform-origin: left center; }
 
   /* 4. ACCORDION FOLD */
-  .card[data-trans="fold"] .view:not(.hidden) { transform: rotateX(0deg) scaleY(1); filter: none; }
+  .card[data-trans="fold"] .view:not(.hidden) { transform: rotateX(0deg) scaleY(1); filter: none; clip-path: none; }
   .card[data-trans="fold"] #v-in.hidden { transform: rotateX(82deg) scaleY(0.35); transform-origin: top center; }
   .card[data-trans="fold"] #v-ok.hidden { transform: rotateX(-82deg) scaleY(0.35); transform-origin: bottom center; }
 
   /* 5. PORTAL WARP */
-  .card[data-trans="warp"] .view:not(.hidden) { transform: scale(1) translateZ(0); filter: blur(0px); }
+  .card[data-trans="warp"] .view:not(.hidden) { transform: scale(1) translateZ(0); filter: blur(0px); clip-path: none; }
   .card[data-trans="warp"] #v-in.hidden { transform: scale(1.26) translateZ(80px); filter: blur(6px); }
   .card[data-trans="warp"] #v-ok.hidden { transform: scale(0.68) translateZ(-90px); filter: blur(6px); }
 
   /* 6. SWIVEL DOOR */
-  .card[data-trans="door"] .view:not(.hidden) { transform: rotateY(0deg); filter: none; }
+  .card[data-trans="door"] .view:not(.hidden) { transform: rotateY(0deg); filter: none; clip-path: none; }
   .card[data-trans="door"] #v-in.hidden { transform: rotateY(88deg); transform-origin: right center; }
   .card[data-trans="door"] #v-ok.hidden { transform: rotateY(-88deg); transform-origin: right center; }
 
   /* 7. PENDULUM SWING */
-  .card[data-trans="pendulum"] .view:not(.hidden) { transform: rotateZ(0deg) translateY(0); filter: none; }
+  .card[data-trans="pendulum"] .view:not(.hidden) { transform: rotateZ(0deg) translateY(0); filter: none; clip-path: none; }
   .card[data-trans="pendulum"] #v-in.hidden { transform: rotateZ(-18deg) translateY(-18px); transform-origin: top center; }
   .card[data-trans="pendulum"] #v-ok.hidden { transform: rotateZ(18deg) translateY(20px); transform-origin: top center; }
 
   /* 8. ORIGAMI UNFOLD */
-  .card[data-trans="origami"] .view:not(.hidden) { transform: rotateX(0deg) rotateY(0deg) scale(1); filter: none; }
+  .card[data-trans="origami"] .view:not(.hidden) { transform: rotateX(0deg) rotateY(0deg) scale(1); filter: none; clip-path: none; }
   .card[data-trans="origami"] #v-in.hidden { transform: rotateX(55deg) rotateY(-45deg) scale(0.8); transform-origin: center top; }
   .card[data-trans="origami"] #v-ok.hidden { transform: rotateX(-55deg) rotateY(45deg) scale(0.8); transform-origin: center bottom; }
+
+  /* 9. PARTICLE SCATTER (Partikel Berterbangan) */
+  .card[data-trans="particles"] .view:not(.hidden) { transform: scale(1); filter: blur(0px); clip-path: none; }
+  .card[data-trans="particles"] #v-in.hidden { transform: scale(1.12); filter: blur(8px); }
+  .card[data-trans="particles"] #v-ok.hidden { transform: scale(0.88); filter: blur(8px); }
+
+  /* 10. SHREDDED CURTAIN (Sobekan Tirai Menyilang) */
+  .card[data-trans="shred"] .view:not(.hidden) { transform: translateX(0) skewX(0deg); filter: none; clip-path: inset(0% 0% 0% 0%); }
+  .card[data-trans="shred"] #v-in.hidden { transform: translateX(-32px) skewX(-8deg); clip-path: inset(0% 100% 0% 0%); }
+  .card[data-trans="shred"] #v-ok.hidden { transform: translateX(32px) skewX(8deg); clip-path: inset(0% 0% 0% 100%); }
+
+  /* 11. VORTEX SPIN (Pusaran Rotasi 3D) */
+  .card[data-trans="vortex"] .view:not(.hidden) { transform: rotate(0deg) scale(1); filter: none; clip-path: none; }
+  .card[data-trans="vortex"] #v-in.hidden { transform: rotate(-145deg) scale(0.25); }
+  .card[data-trans="vortex"] #v-ok.hidden { transform: rotate(145deg) scale(0.25); }
+
+  /* 12. GRAVITY DROP (Jatuh dengan Pantulan Pegas) */
+  .card[data-trans="gravity"] .view { transition: transform 0.68s cubic-bezier(0.34, 1.45, 0.64, 1), opacity 0.42s ease; }
+  .card[data-trans="gravity"] .view:not(.hidden) { transform: translateY(0) scale(1); clip-path: none; }
+  .card[data-trans="gravity"] #v-in.hidden { transform: translateY(75px) scale(0.95); }
+  .card[data-trans="gravity"] #v-ok.hidden { transform: translateY(-75px) scale(0.95); }
+
+  /* 13. LASER IRIS (Bukaan Lensa Melingkar) */
+  .card[data-trans="iris"] .view:not(.hidden) { transform: scale(1); clip-path: circle(140% at 50% 50%); }
+  .card[data-trans="iris"] #v-in.hidden { transform: scale(0.95); clip-path: circle(0% at 50% 50%); }
+  .card[data-trans="iris"] #v-ok.hidden { transform: scale(1.04); clip-path: circle(0% at 50% 50%); }
 
   .conn-view { text-align: center; }
   .pulse-box { position: relative; width: 72px; height: 72px; margin: 0 auto 10px; display: flex; align-items: center; justify-content: center; cursor: pointer; }
@@ -581,6 +633,9 @@ const htmlUI = `<!DOCTYPE html>
   <!-- 3D WIREFRAME GLOBE BACKGROUND -->
   <canvas id="globe-bg"></canvas>
 
+  <!-- PARTICLE BURST CANVAS -->
+  <canvas id="particle-fx"></canvas>
+
   <!-- CUSTOM TITLEBAR -->
   <div class="titlebar">
     <div class="drag-zone" onmousedown="if(event.button===0) window.goDragWindow()">
@@ -605,7 +660,9 @@ const htmlUI = `<!DOCTYPE html>
     <!-- VIEW 1: INPUT -->
     <div id="v-in" class="view">
       <div class="header">
-        <div class="badge"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></div>
+        <div class="badge" id="shield-hold" title="Tahan untuk memilih mode transisi">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+        </div>
         <h2>SSH SOCKS5 Tunnel</h2>
         <div class="sub" id="sub-port">127.0.0.1:1080</div>
       </div>
@@ -614,19 +671,6 @@ const htmlUI = `<!DOCTYPE html>
       <div class="field always-float">
         <input type="text" id="local-port" inputmode="numeric" placeholder="1080" autocomplete="off" oninput="updateSubtitlePort()">
         <label>Port Lokal (Default 1080)</label>
-      </div>
-      <div class="field always-float" style="margin-bottom:10px">
-        <select id="trans-select" onchange="onTransitionSelectChange()">
-          <option value="cube">Cube (Rotasi Kubus 3D)</option>
-          <option value="stack">Stack (Tumpukan Kedalaman)</option>
-          <option value="flip">Book Flip (Lipatan Buku)</option>
-          <option value="fold">Accordion Fold (Lipatan Akordeon)</option>
-          <option value="warp">Portal Warp (Terowongan Zoom)</option>
-          <option value="door">Swivel Door (Ayunan Pintu 3D)</option>
-          <option value="pendulum">Pendulum Swing (Ayunan Bandul)</option>
-          <option value="origami">Origami Unfold (Lipatan Origami)</option>
-        </select>
-        <label>Mode Transisi Halaman</label>
       </div>
 
       <div class="action-row">
@@ -683,6 +727,40 @@ const htmlUI = `<!DOCTYPE html>
   </div>
 </div>
 
+<!-- HIDDEN EASTER EGG MODAL: TRANSITION SELECTOR (HOLD IKON PERISAI) -->
+<div id="trans-modal" class="backdrop">
+  <div class="dialog">
+    <div class="m-title">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="2.2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+      <span>Transisi Halaman</span>
+    </div>
+    <div class="m-desc">Pilih efek transisi perpindahan ke halaman terkoneksi.</div>
+
+    <div class="field always-float" style="margin-bottom:10px">
+      <select id="trans-select" onchange="onTransitionSelectChange()">
+        <option value="cube">Cube (Rotasi Kubus 3D)</option>
+        <option value="stack">Stack (Tumpukan Kedalaman)</option>
+        <option value="flip">Book Flip (Lipatan Buku)</option>
+        <option value="fold">Accordion Fold (Lipatan Akordeon)</option>
+        <option value="warp">Portal Warp (Terowongan Zoom)</option>
+        <option value="door">Swivel Door (Ayunan Pintu 3D)</option>
+        <option value="pendulum">Pendulum Swing (Ayunan Bandul)</option>
+        <option value="origami">Origami Unfold (Lipatan Origami)</option>
+        <option value="particles">Particle Scatter (Partikel Berterbangan)</option>
+        <option value="shred">Shredded Curtain (Sobekan Tirai)</option>
+        <option value="vortex">Vortex Spin (Pusaran Rotasi 3D)</option>
+        <option value="gravity">Gravity Drop (Pantulan Gravitasi)</option>
+        <option value="iris">Laser Iris (Bukaan Lensa)</option>
+      </select>
+      <label>Mode Transisi</label>
+    </div>
+
+    <div class="m-actions">
+      <button class="btn btn-sm" onclick="closeTransitionModal()">Selesai</button>
+    </div>
+  </div>
+</div>
+
 <!-- MODAL PASSWORD -->
 <div id="modal" class="backdrop">
   <div class="dialog">
@@ -731,9 +809,13 @@ const htmlUI = `<!DOCTYPE html>
   let isAuto = false;
   let toastTimer = null;
   let holdTimer = null;
+  let shieldHoldTimer = null;
   let chartRevealTimer = null;
 
-  const VALID_TRANSITIONS = new Set(["cube", "stack", "flip", "fold", "warp", "door", "pendulum", "origami"]);
+  const VALID_TRANSITIONS = new Set([
+    "cube", "stack", "flip", "fold", "warp", "door", "pendulum", "origami",
+    "particles", "shred", "vortex", "gravity", "iris"
+  ]);
 
   function applyTransitionMode(mode) {
     const clean = VALID_TRANSITIONS.has(mode) ? mode : "cube";
@@ -744,11 +826,106 @@ const htmlUI = `<!DOCTYPE html>
     if (sel && sel.value !== clean) sel.value = clean;
   }
 
+  function openTransitionModal() {
+    const sel = document.getElementById('trans-select');
+    if (sel) sel.value = savedTransition || "cube";
+    document.getElementById('trans-modal').classList.add('active');
+  }
+
+  function closeTransitionModal() {
+    document.getElementById('trans-modal').classList.remove('active');
+  }
+
   function onTransitionSelectChange() {
     const sel = document.getElementById('trans-select');
     const mode = sel ? sel.value : "cube";
     applyTransitionMode(mode);
     if (window.goSetTransition) window.goSetTransition(mode);
+  }
+
+  // ==========================================
+  // 0. PARTICLE SCATTER EFFECT (Transisi Partikel Berterbangan)
+  // ==========================================
+  let fxParticles = [];
+  let fxAnimId = null;
+
+  function triggerParticleScatter() {
+    const canvas = document.getElementById('particle-fx');
+    const card = document.getElementById('main-card');
+    if (!canvas || !card) return;
+    const dpr = window.devicePixelRatio || 1;
+    const rect = card.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return;
+
+    canvas.width = Math.round(rect.width * dpr);
+    canvas.height = Math.round(rect.height * dpr);
+    canvas.classList.add('active');
+
+    const colors = ["#2563eb", "#3b82f6", "#10b981", "#8b5cf6", "#ef6c57", "#60a5fa"];
+    fxParticles = [];
+    const count = 68;
+    const cx = rect.width * 0.5;
+    const cy = rect.height * 0.45;
+
+    for (let i = 0; i < count; i++) {
+      const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.35;
+      const speed = 2.2 + Math.random() * 5.8;
+      fxParticles.push({
+        x: cx + (Math.random() - 0.5) * 90,
+        y: cy + (Math.random() - 0.5) * 140,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - 1.2,
+        r: 2.2 + Math.random() * 3.2,
+        alpha: 0.95,
+        decay: 0.018 + Math.random() * 0.015,
+        color: colors[i % colors.length],
+        spin: (Math.random() - 0.5) * 0.25,
+        rot: Math.random() * Math.PI * 2
+      });
+    }
+
+    if (fxAnimId) cancelAnimationFrame(fxAnimId);
+
+    const step = () => {
+      const ctx = canvas.getContext('2d');
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, rect.width, rect.height);
+
+      let alive = false;
+      for (let i = 0; i < fxParticles.length; i++) {
+        const pt = fxParticles[i];
+        if (pt.alpha <= 0.02) continue;
+        alive = true;
+        pt.x += pt.vx;
+        pt.y += pt.vy;
+        pt.vx *= 0.97;
+        pt.vy = pt.vy * 0.97 + 0.07;
+        pt.rot += pt.spin;
+        pt.alpha -= pt.decay;
+
+        ctx.save();
+        ctx.translate(pt.x, pt.y);
+        ctx.rotate(pt.rot);
+        ctx.globalAlpha = Math.max(0, pt.alpha);
+        ctx.fillStyle = pt.color;
+        ctx.beginPath();
+        ctx.arc(0, 0, pt.r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      ctx.restore();
+
+      if (alive) {
+        fxAnimId = requestAnimationFrame(step);
+      } else {
+        canvas.classList.remove('active');
+        fxAnimId = null;
+      }
+    };
+
+    fxAnimId = requestAnimationFrame(step);
   }
 
   // ==========================================
@@ -1234,9 +1411,35 @@ const htmlUI = `<!DOCTYPE html>
       isAuto = !!c.auto_reconnect;
       updateAutoUI();
     }
+    setupShieldHoldEasterEgg();
     setupCheckHoldEasterEgg();
   });
 
+  // Hold ikon perisai di halaman input untuk memunculkan modal pilihan transisi
+  function setupShieldHoldEasterEgg() {
+    const badge = document.getElementById('shield-hold');
+    if (!badge) return;
+    const startHold = (e) => {
+      if (e.type === 'mousedown' && e.button !== 0) return;
+      badge.classList.add('holding');
+      clearTimeout(shieldHoldTimer);
+      shieldHoldTimer = setTimeout(() => {
+        badge.classList.remove('holding');
+        openTransitionModal();
+      }, 600);
+    };
+    const cancelHold = () => {
+      badge.classList.remove('holding');
+      clearTimeout(shieldHoldTimer);
+    };
+    badge.addEventListener('mousedown', startHold);
+    badge.addEventListener('touchstart', startHold, { passive: true });
+    badge.addEventListener('mouseup', cancelHold);
+    badge.addEventListener('mouseleave', cancelHold);
+    badge.addEventListener('touchend', cancelHold);
+  }
+
+  // Hold ikon centang di halaman terkoneksi untuk memunculkan modal Chrome Profile
   function setupCheckHoldEasterEgg() {
     const pBox = document.getElementById('p-box');
     const startHold = (e) => {
@@ -1386,6 +1589,9 @@ const htmlUI = `<!DOCTYPE html>
       document.getElementById('loc-text').textContent = "Mendeteksi lokasi...";
       resetTrafficChart();
       scheduleDelayedChartFade();
+      if (savedTransition === "particles") {
+        triggerParticleScatter();
+      }
       document.getElementById('v-in').classList.add('hidden');
       document.getElementById('v-ok').classList.remove('hidden');
       startGlobeBackground();
@@ -1403,7 +1609,11 @@ const htmlUI = `<!DOCTYPE html>
   function toInput(r, reconnecting) {
     cancelDelayedChartFade();
     closeChromeModal();
+    closeTransitionModal();
     stopGlobeBackground();
+    if (savedTransition === "particles") {
+      triggerParticleScatter();
+    }
     document.getElementById('v-ok').classList.add('hidden');
     document.getElementById('v-in').classList.remove('hidden');
     if (reconnecting) {
@@ -1426,7 +1636,8 @@ const htmlUI = `<!DOCTYPE html>
 
 func normalizeTransition(t string) string {
 	switch strings.TrimSpace(t) {
-	case "cube", "stack", "flip", "fold", "warp", "door", "pendulum", "origami":
+	case "cube", "stack", "flip", "fold", "warp", "door", "pendulum", "origami",
+		"particles", "shred", "vortex", "gravity", "iris":
 		return strings.TrimSpace(t)
 	default:
 		return "cube"
