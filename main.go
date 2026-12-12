@@ -75,9 +75,51 @@ type accentPolicy struct {
 }
 
 type windowCompositionAttribData struct {
-	Attrib  uint32
-	PvData  uintptr
-	CbData  uintptr
+	Attrib uint32
+	PvData uintptr
+	CbData uintptr
+}
+
+// COM structs untuk ICoreWebView2Controller2.put_DefaultBackgroundColor
+type guid struct {
+	Data1 uint32
+	Data2 uint16
+	Data3 uint16
+	Data4 [8]byte
+}
+
+type wv2Color struct {
+	A byte
+	R byte
+	G byte
+	B byte
+}
+
+type iUnknownVtbl struct {
+	QueryInterface uintptr
+	AddRef         uintptr
+	Release        uintptr
+}
+
+type iUnknown struct {
+	lpVtbl *iUnknownVtbl
+}
+
+type iCoreWebView2Controller2Vtbl struct {
+	iUnknownVtbl
+	GetDefaultBackgroundColor uintptr
+	PutDefaultBackgroundColor uintptr
+}
+
+type iCoreWebView2Controller2 struct {
+	lpVtbl *iCoreWebView2Controller2Vtbl
+}
+
+var iidICoreWebView2Controller2 = guid{
+	Data1: 0xc97990be,
+	Data2: 0xfe6e,
+	Data3: 0x4278,
+	Data4: [8]byte{0x9a, 0x5c, 0x22, 0x7e, 0xd4, 0x26, 0x3b, 0x87},
 }
 
 // Pembungkus net.Conn untuk menghitung byte Upload (Write) & Download (Read) secara akurat
@@ -130,10 +172,53 @@ var (
 	procSetWindowPos          = user32.NewProc("SetWindowPos")
 	procReleaseCapture        = user32.NewProc("ReleaseCapture")
 	procSendMessageW          = user32.NewProc("SendMessageW")
+	procEnumChildWindows      = user32.NewProc("EnumChildWindows")
 	procDwmSetWindowAttr      = dwmapi.NewProc("DwmSetWindowAttribute")
 	procDwmExtendFrameIntoCli = dwmapi.NewProc("DwmExtendFrameIntoClientArea")
 	procSetWinCompAttr        = user32.NewProc("SetWindowCompositionAttribute")
 )
+
+func comRelease(unk uintptr) {
+	if unk == 0 {
+		return
+	}
+	u := (*iUnknown)(unsafe.Pointer(unk))
+	syscall.SyscallN(u.lpVtbl.Release, unk)
+}
+
+func setWebView2TransparentBackground(hwnd uintptr) {
+	if hwnd == 0 || procEnumChildWindows.Find() != nil {
+		return
+	}
+	// Mencari child window WebView2 yang menyimpan pointer controller di user data / prop bila tersedia,
+	// sekaligus memastikan sheet/frame di dalam hwnd tidak memblokir transparansi.
+	cb := syscall.NewCallback(func(child uintptr, _ uintptr) uintptr {
+		ptr, _, _ := procGetWindowLongPtrW.Call(child, 0)
+		if ptr != 0 {
+			var ctrl2 *iCoreWebView2Controller2
+			u := (*iUnknown)(unsafe.Pointer(ptr))
+			if u != nil && u.lpVtbl != nil && u.lpVtbl.QueryInterface != 0 {
+				hr, _, _ := syscall.SyscallN(
+					u.lpVtbl.QueryInterface,
+					ptr,
+					uintptr(unsafe.Pointer(&iidICoreWebView2Controller2)),
+					uintptr(unsafe.Pointer(&ctrl2)),
+				)
+				if int32(hr) >= 0 && ctrl2 != nil && ctrl2.lpVtbl != nil && ctrl2.lpVtbl.PutDefaultBackgroundColor != 0 {
+					transparent := wv2Color{A: 0, R: 0, G: 0, B: 0}
+					syscall.SyscallN(
+						ctrl2.lpVtbl.PutDefaultBackgroundColor,
+						uintptr(unsafe.Pointer(ctrl2)),
+						*(*uintptr)(unsafe.Pointer(&transparent)),
+					)
+					comRelease(uintptr(unsafe.Pointer(ctrl2)))
+				}
+			}
+		}
+		return 1
+	})
+	procEnumChildWindows.Call(hwnd, cb, 0)
+}
 
 func applyAppIcon(hwnd uintptr) {
 	const (
@@ -176,33 +261,55 @@ func wndProcSubclass(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 }
 
 func applyWindowBackdropMode(hwnd uintptr, mode string) {
-	if hwnd == 0 || procSetWinCompAttr.Find() != nil {
+	if hwnd == 0 {
 		return
 	}
 	const (
-		WCA_ACCENT_POLICY           = 19
-		ACCENT_DISABLED             = 0
-		ACCENT_ENABLE_BLURBEHIND    = 3
-		ACCENT_ENABLE_ACRYLICBLURBE = 4
+		DWMWA_SYSTEMBACKDROP_TYPE = 38
+		DWMSBT_NONE               = 1
+		DWMSBT_TRANSIENTWINDOW    = 3
+		WCA_ACCENT_POLICY         = 19
+		ACCENT_DISABLED           = 0
+		ACCENT_ENABLE_BLURBEHIND  = 3
 	)
-	var policy accentPolicy
-	if strings.EqualFold(mode, "glass") {
-		policy = accentPolicy{
-			AccentState:   ACCENT_ENABLE_BLURBEHIND,
-			AccentFlags:   2,
-			GradientColor: 0x260f172a, // alpha tipis agar desktop di belakang tembus & ter-blur
+
+	setWebView2TransparentBackground(hwnd)
+
+	isGlass := strings.EqualFold(mode, "glass")
+
+	if procDwmSetWindowAttr.Find() == nil {
+		backdropType := uint32(DWMSBT_NONE)
+		if isGlass {
+			backdropType = uint32(DWMSBT_TRANSIENTWINDOW)
 		}
-	} else {
-		policy = accentPolicy{
-			AccentState: ACCENT_DISABLED,
+		_, _, _ = procDwmSetWindowAttr.Call(
+			hwnd,
+			DWMWA_SYSTEMBACKDROP_TYPE,
+			uintptr(unsafe.Pointer(&backdropType)),
+			unsafe.Sizeof(backdropType),
+		)
+	}
+
+	if procSetWinCompAttr.Find() == nil {
+		var policy accentPolicy
+		if isGlass {
+			policy = accentPolicy{
+				AccentState:   ACCENT_ENABLE_BLURBEHIND,
+				AccentFlags:   2,
+				GradientColor: 0x080f172a, // sangat bening agar halaman di belakang tetap terlihat jelas
+			}
+		} else {
+			policy = accentPolicy{
+				AccentState: ACCENT_DISABLED,
+			}
 		}
+		data := windowCompositionAttribData{
+			Attrib: WCA_ACCENT_POLICY,
+			PvData: uintptr(unsafe.Pointer(&policy)),
+			CbData: unsafe.Sizeof(policy),
+		}
+		_, _, _ = procSetWinCompAttr.Call(hwnd, uintptr(unsafe.Pointer(&data)))
 	}
-	data := windowCompositionAttribData{
-		Attrib: WCA_ACCENT_POLICY,
-		PvData: uintptr(unsafe.Pointer(&policy)),
-		CbData: unsafe.Sizeof(policy),
-	}
-	_, _, _ = procSetWinCompAttr.Call(hwnd, uintptr(unsafe.Pointer(&data)))
 }
 
 func applySmoothDwmRoundedWindow(hwnd uintptr) {
@@ -297,24 +404,26 @@ const htmlUI = `<!DOCTYPE html>
     --refraction-bottom: rgba(15, 23, 42, 0.4);
   }
 
-  /* TRUE TRANSLUCENT GLASS + CURVED LENS REFRACTION */
+  /* TRUE SEE-THROUGH GLASS + CURVED LENS REFRACTION */
   html.glass-mode, body.glass-mode {
     background: transparent !important;
+    background-color: transparent !important;
   }
 
   .card[data-theme="glass"] {
     --surface: transparent;
-    --card-bg: rgba(15, 23, 42, 0.14);
-    --dialog-bg: rgba(15, 23, 42, 0.42);
-    --input-bg: rgba(255, 255, 255, 0.09);
-    --pill-bg: rgba(255, 255, 255, 0.11);
+    --card-bg: transparent;
+    --dialog-bg: rgba(15, 23, 42, 0.24);
+    --input-bg: rgba(255, 255, 255, 0.05);
+    --pill-bg: rgba(255, 255, 255, 0.06);
     --text: #f8fafc;
     --muted: #e2e8f0;
-    --border: rgba(255, 255, 255, 0.34);
-    --refraction-top: rgba(255, 255, 255, 0.78);
+    --border: rgba(255, 255, 255, 0.36);
+    --refraction-top: rgba(255, 255, 255, 0.85);
     --refraction-bottom: rgba(56, 189, 248, 0.45);
-    backdrop-filter: blur(18px) saturate(155%);
-    -webkit-backdrop-filter: blur(18px) saturate(155%);
+    background: transparent !important;
+    backdrop-filter: blur(8px) saturate(135%);
+    -webkit-backdrop-filter: blur(8px) saturate(135%);
   }
 
   * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', system-ui, sans-serif; user-select: none; }
@@ -352,11 +461,11 @@ const htmlUI = `<!DOCTYPE html>
     transition: opacity 0.4s ease;
     filter: url(#glass-lens-refraction);
     background:
-      radial-gradient(ellipse 135% 95% at 50% 42%,
-        rgba(255, 255, 255, 0.14) 0%,
-        rgba(var(--primary-rgb), 0.10) 48%,
-        rgba(255, 255, 255, 0.03) 76%,
-        rgba(125, 211, 252, 0.22) 100%
+      radial-gradient(ellipse 140% 100% at 50% 45%,
+        rgba(255, 255, 255, 0.05) 0%,
+        rgba(var(--primary-rgb), 0.04) 55%,
+        rgba(255, 255, 255, 0.02) 80%,
+        rgba(125, 211, 252, 0.14) 100%
       );
   }
   .card[data-theme="glass"] .refraction-lens-layer {
@@ -371,12 +480,11 @@ const htmlUI = `<!DOCTYPE html>
     z-index: 44;
     opacity: 0;
     transition: opacity 0.4s ease;
-    border-radius: 16px;
     box-shadow:
-      inset 0 2px 5px rgba(255, 255, 255, 0.62),
-      inset 0 -3px 8px rgba(56, 189, 248, 0.36),
-      inset 3px 0 7px rgba(var(--primary-rgb), 0.25),
-      inset -3px 0 7px rgba(244, 114, 182, 0.20);
+      inset 0 2px 5px rgba(255, 255, 255, 0.65),
+      inset 0 -3px 8px rgba(56, 189, 248, 0.35),
+      inset 3px 0 7px rgba(var(--primary-rgb), 0.22),
+      inset -3px 0 7px rgba(244, 114, 182, 0.18);
   }
   .card[data-theme="glass"] .refraction-rim {
     opacity: 1;
@@ -395,8 +503,8 @@ const htmlUI = `<!DOCTYPE html>
     opacity: 0;
     transition: opacity 0.45s ease;
     background: radial-gradient(ellipse at center,
-      rgba(255, 255, 255, 0.24) 0%,
-      rgba(255, 255, 255, 0.06) 62%,
+      rgba(255, 255, 255, 0.18) 0%,
+      rgba(255, 255, 255, 0.04) 62%,
       transparent 74%
     );
     transform: rotate(-8deg);
@@ -452,7 +560,7 @@ const htmlUI = `<!DOCTYPE html>
     width: 26px; height: 26px; border: none; border-radius: 8px;
     background: var(--pill-bg); color: var(--muted); display: flex;
     align-items: center; justify-content: center; cursor: pointer;
-    backdrop-filter: blur(10px);
+    backdrop-filter: blur(8px);
     transition: background 0.18s, color 0.18s, transform 0.15s;
   }
   .win-btn:hover { background: rgba(var(--primary-rgb), 0.2); color: var(--text); }
@@ -484,7 +592,7 @@ const htmlUI = `<!DOCTYPE html>
     width: 100%; padding: 12.5px 14px; font-size: 14px;
     border: 1.5px solid var(--border); border-radius: 12px;
     outline: none; background: var(--input-bg); color: var(--text);
-    backdrop-filter: blur(8px);
+    backdrop-filter: blur(6px);
     transition: 0.2s;
   }
   .field select {
@@ -515,8 +623,8 @@ const htmlUI = `<!DOCTYPE html>
     font-size: 14px; pointer-events: none; transition: 0.2s; border-radius: 4px;
   }
   .card[data-theme="glass"] .field label {
-    background: rgba(15, 23, 42, 0.55);
-    backdrop-filter: blur(6px);
+    background: rgba(15, 23, 42, 0.35);
+    backdrop-filter: blur(4px);
   }
   .dialog .field label {
     background: var(--dialog-bg);
@@ -541,19 +649,19 @@ const htmlUI = `<!DOCTYPE html>
   .btn:active { transform: scale(0.98); }
   .btn:disabled { background: #64748b; box-shadow: none; cursor: not-allowed; }
   .btn.danger {
-    width: 100%; background: rgba(239, 68, 68, 0.18); color: #fca5a5;
-    border: 1px solid rgba(239, 68, 68, 0.34); box-shadow: none; backdrop-filter: blur(8px);
+    width: 100%; background: rgba(239, 68, 68, 0.22); color: #fca5a5;
+    border: 1px solid rgba(239, 68, 68, 0.38); box-shadow: none; backdrop-filter: blur(6px);
   }
   .card[data-theme="light"] .btn.danger {
     background: rgba(254, 226, 226, 0.92); color: var(--danger); border-color: transparent;
   }
-  .btn.danger:hover { background: rgba(239, 68, 68, 0.28); }
+  .btn.danger:hover { background: rgba(239, 68, 68, 0.32); }
 
   .auto-pill {
     display: flex; flex-direction: column; align-items: center; justify-content: center;
     background: var(--input-bg); border: 1.5px solid var(--border); border-radius: 12px;
     padding: 6px 10px; cursor: pointer; transition: border-color 0.2s, background 0.2s; min-width: 78px;
-    backdrop-filter: blur(8px);
+    backdrop-filter: blur(6px);
   }
   .auto-pill.active { border-color: var(--primary); background: rgba(var(--primary-rgb), 0.16); }
   .auto-label { font-size: 10px; font-weight: 700; color: var(--muted); margin-bottom: 4px; letter-spacing: 0.2px; }
@@ -685,7 +793,7 @@ const htmlUI = `<!DOCTYPE html>
   @keyframes draw { to { stroke-dashoffset: 0; } }
   .status-title { font-size: 18px; font-weight: 700; color: var(--success); margin-bottom: 4px; }
   .pill {
-    display: inline-block; background: var(--pill-bg); backdrop-filter: blur(10px);
+    display: inline-block; background: var(--pill-bg); backdrop-filter: blur(8px);
     border: 1px solid var(--border); padding: 5px 12px; border-radius: 20px;
     font-size: 11.5px; font-weight: 600; color: var(--muted); margin-bottom: 5px;
     max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -703,7 +811,7 @@ const htmlUI = `<!DOCTYPE html>
     align-items: center;
     gap: 5px;
     background: rgba(var(--primary-rgb), 0.16);
-    backdrop-filter: blur(10px);
+    backdrop-filter: blur(8px);
     border: 1px solid rgba(var(--primary-rgb), 0.32);
     color: var(--text);
     padding: 3.5px 11px;
@@ -723,13 +831,13 @@ const htmlUI = `<!DOCTYPE html>
   .auto-badge {
     display: inline-block; font-size: 10.5px; font-weight: 600; color: var(--primary);
     margin-bottom: 10px; background: var(--pill-bg); border: 1px solid var(--border);
-    padding: 1.5px 9px; border-radius: 10px; backdrop-filter: blur(8px);
+    padding: 1.5px 9px; border-radius: 10px; backdrop-filter: blur(6px);
   }
 
   /* Traffic Speed Monitor Card - Muncul 2 detik setelah transisi dengan fade */
   .traffic-card {
     background: var(--pill-bg);
-    backdrop-filter: blur(14px);
+    backdrop-filter: blur(10px);
     border: 1px solid var(--border);
     border-radius: 16px;
     padding: 10px 12px 8px 12px;
@@ -787,11 +895,11 @@ const htmlUI = `<!DOCTYPE html>
     display: block;
   }
 
-  .backdrop { position: fixed; inset: 0; background: rgba(2,6,23,0.45); backdrop-filter: blur(6px); display: flex; align-items: center; justify-content: center; opacity: 0; pointer-events: none; transition: 0.25s; z-index: 50; padding: 18px; }
+  .backdrop { position: fixed; inset: 0; background: rgba(2,6,23,0.35); backdrop-filter: blur(6px); display: flex; align-items: center; justify-content: center; opacity: 0; pointer-events: none; transition: 0.25s; z-index: 50; padding: 18px; }
   .backdrop.active { opacity: 1; pointer-events: auto; }
   .dialog {
     background: var(--dialog-bg);
-    backdrop-filter: blur(18px);
+    backdrop-filter: blur(14px);
     color: var(--text);
     width: 100%; max-width: 302px; border-radius: 20px; padding: 18px;
     border: 1px solid var(--border);
@@ -1202,7 +1310,6 @@ const htmlUI = `<!DOCTYPE html>
       for (let x = 0; x < w; x++) {
         const nx = (x / w) * 2 - 1;
         const r2 = nx * nx + ny * ny;
-        // Curved barrel/meniscus bend stronger near curved rim & edges
         const bend = Math.min(1.35, r2 * 0.95);
         const dx = -nx * bend;
         const dy = -ny * bend;
@@ -1907,7 +2014,6 @@ const htmlUI = `<!DOCTYPE html>
     setupCheckHoldEasterEgg();
   });
 
-  // Hold ikon perisai di halaman input untuk memunculkan modal transisi + tema
   function setupShieldHoldEasterEgg() {
     const badge = document.getElementById('shield-hold');
     if (!badge) return;
@@ -1931,7 +2037,6 @@ const htmlUI = `<!DOCTYPE html>
     badge.addEventListener('touchend', cancelHold);
   }
 
-  // Hold ikon centang di halaman terkoneksi untuk memunculkan modal Chrome Profile
   function setupCheckHoldEasterEgg() {
     const pBox = document.getElementById('p-box');
     const startHold = (e) => {
