@@ -36,6 +36,10 @@ type Config struct {
 	AutoReconnect bool   `json:"auto_reconnect"`
 	ChromeProfile string `json:"chrome_profile"`
 	Transition    string `json:"transition"`
+	ThemeMode     string `json:"theme_mode"`
+	AccentColor   string `json:"accent_color"`
+	GlobeColor    string `json:"globe_color"`
+	ChartColor    string `json:"chart_color"`
 }
 
 type Response struct {
@@ -217,10 +221,52 @@ const htmlUI = `<!DOCTYPE html>
 <title>SSH Tunnel</title>
 <style>
   :root {
-    --primary: #2563eb; --primary-h: #1d4ed8; --surface: #ffffff;
-    --bg: #f1f5f9; --text: #0f172a; --muted: #64748b;
-    --success: #10b981; --danger: #ef4444; --border: #cbd5e1;
+    --primary: #2563eb;
+    --primary-h: #1d4ed8;
+    --primary-rgb: 37, 99, 235;
+    --surface: #ffffff;
+    --card-bg: #ffffff;
+    --dialog-bg: #ffffff;
+    --input-bg: #ffffff;
+    --pill-bg: rgba(241, 245, 249, 0.92);
+    --text: #0f172a;
+    --muted: #64748b;
+    --success: #10b981;
+    --danger: #ef4444;
+    --border: #cbd5e1;
+    --refraction-top: rgba(255, 255, 255, 0.7);
+    --refraction-bottom: rgba(255, 255, 255, 0.2);
+    --refraction-glow: rgba(var(--primary-rgb), 0.14);
   }
+
+  /* DARK MODE */
+  .card[data-theme="dark"] {
+    --surface: #0b1120;
+    --card-bg: #0f172a;
+    --dialog-bg: #111827;
+    --input-bg: #1e293b;
+    --pill-bg: rgba(30, 41, 59, 0.92);
+    --text: #f8fafc;
+    --muted: #94a3b8;
+    --border: #334155;
+    --refraction-top: rgba(255, 255, 255, 0.08);
+    --refraction-bottom: rgba(15, 23, 42, 0.4);
+  }
+
+  /* GLASS + EDGE REFRACTION MODE */
+  .card[data-theme="glass"] {
+    --surface: #0f172a;
+    --card-bg: linear-gradient(155deg, rgba(255,255,255,0.22) 0%, rgba(255,255,255,0.06) 45%, rgba(148,163,184,0.12) 100%);
+    --dialog-bg: rgba(15, 23, 42, 0.78);
+    --input-bg: rgba(255, 255, 255, 0.12);
+    --pill-bg: rgba(255, 255, 255, 0.14);
+    --text: #f8fafc;
+    --muted: #cbd5e1;
+    --border: rgba(255, 255, 255, 0.28);
+    --refraction-top: rgba(255, 255, 255, 0.65);
+    --refraction-bottom: rgba(56, 189, 248, 0.28);
+  }
+
   * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', system-ui, sans-serif; user-select: none; }
   html, body {
     background: var(--surface);
@@ -231,8 +277,9 @@ const htmlUI = `<!DOCTYPE html>
     padding: 0;
     overflow: hidden;
   }
+
   .card {
-    background: var(--surface);
+    background: var(--card-bg);
     width: 100%;
     height: 100%;
     padding: 46px 24px 22px 24px;
@@ -241,6 +288,49 @@ const htmlUI = `<!DOCTYPE html>
     justify-content: center;
     position: relative;
     overflow: hidden;
+    transition: background 0.35s ease, color 0.3s ease;
+  }
+
+  /* Ambient prism layer for Glass Edge Refraction */
+  .glass-ambient {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 0;
+    opacity: 0;
+    transition: opacity 0.45s ease;
+    background:
+      radial-gradient(circle at 14% 12%, rgba(var(--primary-rgb), 0.36), transparent 52%),
+      radial-gradient(circle at 88% 84%, rgba(56, 189, 248, 0.24), transparent 55%),
+      linear-gradient(135deg, rgba(255,255,255,0.12), rgba(255,255,255,0.02));
+  }
+  .card[data-theme="glass"] .glass-ambient {
+    opacity: 1;
+  }
+
+  /* Edge refraction rim overlay */
+  .card[data-theme="glass"]::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 16px;
+    padding: 1.5px;
+    pointer-events: none;
+    z-index: 45;
+    background: linear-gradient(
+      135deg,
+      rgba(255, 255, 255, 0.72) 0%,
+      rgba(var(--primary-rgb), 0.35) 28%,
+      rgba(255, 255, 255, 0.08) 52%,
+      rgba(125, 211, 252, 0.45) 78%,
+      rgba(255, 255, 255, 0.65) 100%
+    );
+    -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    box-shadow:
+      inset 0 1px 1px rgba(255, 255, 255, 0.65),
+      inset 0 -1px 2px rgba(56, 189, 248, 0.35);
   }
 
   /* Wireframe Globe Background (aktif saat terkoneksi) */
@@ -288,37 +378,40 @@ const htmlUI = `<!DOCTYPE html>
   .win-controls { display: flex; align-items: center; gap: 6px; }
   .win-btn {
     width: 26px; height: 26px; border: none; border-radius: 8px;
-    background: rgba(248, 250, 252, 0.85); color: var(--muted); display: flex;
+    background: var(--pill-bg); color: var(--muted); display: flex;
     align-items: center; justify-content: center; cursor: pointer;
-    backdrop-filter: blur(4px);
+    backdrop-filter: blur(8px);
     transition: background 0.18s, color 0.18s, transform 0.15s;
   }
-  .win-btn:hover { background: #e2e8f0; color: var(--text); }
-  .win-btn.close:hover { background: #fee2e2; color: var(--danger); }
+  .win-btn:hover { background: rgba(var(--primary-rgb), 0.16); color: var(--text); }
+  .win-btn.close:hover { background: rgba(239, 68, 68, 0.2); color: var(--danger); }
   .win-btn:active { transform: scale(0.9); }
 
   .header { text-align: center; margin-bottom: 18px; width: 100%; }
   .badge {
-    width: 46px; height: 46px; background: #eff6ff; color: var(--primary);
+    width: 46px; height: 46px;
+    background: rgba(var(--primary-rgb), 0.12);
+    color: var(--primary);
     border-radius: 14px; display: inline-flex; align-items: center; justify-content: center;
-    margin-bottom: 8px; box-shadow: 0 4px 12px rgba(37,99,235,0.12);
+    margin-bottom: 8px; box-shadow: 0 4px 12px rgba(var(--primary-rgb), 0.15);
     cursor: pointer; position: relative;
+    border: 1px solid rgba(var(--primary-rgb), 0.22);
     transition: transform 0.3s cubic-bezier(0.34,1.56,0.64,1), box-shadow 0.3s ease, background 0.25s ease;
   }
   .badge:hover { transform: scale(1.06) rotate(-3deg); }
   .badge.holding {
     transform: scale(1.16);
-    background: #dbeafe;
-    box-shadow: 0 0 0 6px rgba(37,99,235,0.22), 0 8px 20px rgba(37,99,235,0.32);
+    background: rgba(var(--primary-rgb), 0.22);
+    box-shadow: 0 0 0 6px rgba(var(--primary-rgb), 0.22), 0 8px 20px rgba(var(--primary-rgb), 0.32);
   }
-  h2 { font-size: 18px; font-weight: 700; }
+  h2 { font-size: 18px; font-weight: 700; color: var(--text); }
   .sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
 
   .field { position: relative; margin-bottom: 14px; width: 100%; }
   .field input, .field select {
     width: 100%; padding: 12.5px 14px; font-size: 14px;
     border: 1.5px solid var(--border); border-radius: 12px;
-    outline: none; background: var(--surface); color: var(--text);
+    outline: none; background: var(--input-bg); color: var(--text);
     transition: 0.2s;
   }
   .field select {
@@ -327,35 +420,63 @@ const htmlUI = `<!DOCTYPE html>
     padding-right: 34px;
     cursor: pointer;
     font-weight: 600;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
     background-repeat: no-repeat;
     background-position: right 12px center;
   }
-  .field input:focus, .field select:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(37,99,235,0.15); }
-  .field label { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); background: var(--surface); padding: 0 6px; color: var(--muted); font-size: 14px; pointer-events: none; transition: 0.2s; }
-  .field input:focus ~ label, .field input:not(:placeholder-shown) ~ label { top: 0; font-size: 11px; font-weight: 600; color: var(--primary); }
+  .field select option {
+    background: var(--dialog-bg);
+    color: var(--text);
+  }
+  .field input:focus, .field select:focus {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 3px rgba(var(--primary-rgb), 0.18);
+  }
+  .field label {
+    position: absolute; left: 12px; top: 50%; transform: translateY(-50%);
+    background: var(--card-bg); padding: 0 6px; color: var(--muted);
+    font-size: 14px; pointer-events: none; transition: 0.2s; border-radius: 4px;
+  }
+  .dialog .field label {
+    background: var(--dialog-bg);
+  }
+  .field input:focus ~ label, .field input:not(:placeholder-shown) ~ label {
+    top: 0; font-size: 11px; font-weight: 600; color: var(--primary);
+  }
 
   .field.always-float label { top: 0; font-size: 11px; font-weight: 600; color: var(--muted); }
   .field.always-float input:focus ~ label, .field.always-float select:focus ~ label { color: var(--primary); }
-  .field input::placeholder { color: #94a3b8; opacity: 1; }
+  .field input::placeholder { color: var(--muted); opacity: 0.7; }
 
   .action-row { display: flex; align-items: center; gap: 10px; margin-top: 4px; width: 100%; }
-  .btn { position: relative; overflow: hidden; flex: 1; padding: 13px 14px; border: none; border-radius: 12px; background: var(--primary); color: #fff; font-size: 14px; font-weight: 600; cursor: pointer; box-shadow: 0 4px 14px rgba(37,99,235,0.3); transition: 0.2s; display: flex; align-items: center; justify-content: center; gap: 8px; }
+  .btn {
+    position: relative; overflow: hidden; flex: 1; padding: 13px 14px;
+    border: none; border-radius: 12px; background: var(--primary); color: #fff;
+    font-size: 14px; font-weight: 600; cursor: pointer;
+    box-shadow: 0 4px 14px rgba(var(--primary-rgb), 0.32);
+    transition: 0.2s; display: flex; align-items: center; justify-content: center; gap: 8px;
+  }
   .btn:hover { background: var(--primary-h); }
   .btn:active { transform: scale(0.98); }
-  .btn:disabled { background: #94a3b8; box-shadow: none; cursor: not-allowed; }
-  .btn.danger { width: 100%; background: rgba(254, 226, 226, 0.92); color: var(--danger); box-shadow: none; backdrop-filter: blur(4px); }
-  .btn.danger:hover { background: #fecaca; }
+  .btn:disabled { background: #64748b; box-shadow: none; cursor: not-allowed; }
+  .btn.danger {
+    width: 100%; background: rgba(239, 68, 68, 0.16); color: #f87171;
+    border: 1px solid rgba(239, 68, 68, 0.3); box-shadow: none; backdrop-filter: blur(6px);
+  }
+  .card[data-theme="light"] .btn.danger {
+    background: rgba(254, 226, 226, 0.92); color: var(--danger); border-color: transparent;
+  }
+  .btn.danger:hover { background: rgba(239, 68, 68, 0.26); }
 
   .auto-pill {
     display: flex; flex-direction: column; align-items: center; justify-content: center;
-    background: #f8fafc; border: 1.5px solid var(--border); border-radius: 12px;
+    background: var(--input-bg); border: 1.5px solid var(--border); border-radius: 12px;
     padding: 6px 10px; cursor: pointer; transition: border-color 0.2s, background 0.2s; min-width: 78px;
   }
-  .auto-pill.active { border-color: var(--primary); background: #eff6ff; }
+  .auto-pill.active { border-color: var(--primary); background: rgba(var(--primary-rgb), 0.14); }
   .auto-label { font-size: 10px; font-weight: 700; color: var(--muted); margin-bottom: 4px; letter-spacing: 0.2px; }
   .auto-pill.active .auto-label { color: var(--primary); }
-  .md-switch { position: relative; width: 34px; height: 18px; background: #cbd5e1; border-radius: 20px; transition: background 0.25s; }
+  .md-switch { position: relative; width: 34px; height: 18px; background: #64748b; border-radius: 20px; transition: background 0.25s; }
   .md-switch::after {
     content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px;
     background: white; border-radius: 50%; box-shadow: 0 1px 3px rgba(0,0,0,0.25);
@@ -435,28 +556,28 @@ const htmlUI = `<!DOCTYPE html>
   .card[data-trans="origami"] #v-in.hidden { transform: rotateX(55deg) rotateY(-45deg) scale(0.8); transform-origin: center top; }
   .card[data-trans="origami"] #v-ok.hidden { transform: rotateX(-55deg) rotateY(45deg) scale(0.8); transform-origin: center bottom; }
 
-  /* 9. PARTICLE SCATTER (Partikel Berterbangan) */
+  /* 9. PARTICLE SCATTER */
   .card[data-trans="particles"] .view:not(.hidden) { transform: scale(1); filter: blur(0px); clip-path: none; }
   .card[data-trans="particles"] #v-in.hidden { transform: scale(1.12); filter: blur(8px); }
   .card[data-trans="particles"] #v-ok.hidden { transform: scale(0.88); filter: blur(8px); }
 
-  /* 10. SHREDDED CURTAIN (Sobekan Tirai Menyilang) */
+  /* 10. SHREDDED CURTAIN */
   .card[data-trans="shred"] .view:not(.hidden) { transform: translateX(0) skewX(0deg); filter: none; clip-path: inset(0% 0% 0% 0%); }
   .card[data-trans="shred"] #v-in.hidden { transform: translateX(-32px) skewX(-8deg); clip-path: inset(0% 100% 0% 0%); }
   .card[data-trans="shred"] #v-ok.hidden { transform: translateX(32px) skewX(8deg); clip-path: inset(0% 0% 0% 100%); }
 
-  /* 11. VORTEX SPIN (Pusaran Rotasi 3D) */
+  /* 11. VORTEX SPIN */
   .card[data-trans="vortex"] .view:not(.hidden) { transform: rotate(0deg) scale(1); filter: none; clip-path: none; }
   .card[data-trans="vortex"] #v-in.hidden { transform: rotate(-145deg) scale(0.25); }
   .card[data-trans="vortex"] #v-ok.hidden { transform: rotate(145deg) scale(0.25); }
 
-  /* 12. GRAVITY DROP (Jatuh dengan Pantulan Pegas) */
+  /* 12. GRAVITY DROP */
   .card[data-trans="gravity"] .view { transition: transform 0.68s cubic-bezier(0.34, 1.45, 0.64, 1), opacity 0.42s ease; }
   .card[data-trans="gravity"] .view:not(.hidden) { transform: translateY(0) scale(1); clip-path: none; }
   .card[data-trans="gravity"] #v-in.hidden { transform: translateY(75px) scale(0.95); }
   .card[data-trans="gravity"] #v-ok.hidden { transform: translateY(-75px) scale(0.95); }
 
-  /* 13. LASER IRIS (Bukaan Lensa Melingkar) */
+  /* 13. LASER IRIS */
   .card[data-trans="iris"] .view:not(.hidden) { transform: scale(1); clip-path: circle(140% at 50% 50%); }
   .card[data-trans="iris"] #v-in.hidden { transform: scale(0.95); clip-path: circle(0% at 50% 50%); }
   .card[data-trans="iris"] #v-ok.hidden { transform: scale(1.04); clip-path: circle(0% at 50% 50%); }
@@ -480,8 +601,13 @@ const htmlUI = `<!DOCTYPE html>
   .check-path { stroke-dasharray: 48; stroke-dashoffset: 48; }
   .animate-check .check-path { animation: draw 0.5s 0.15s forwards; }
   @keyframes draw { to { stroke-dashoffset: 0; } }
-  .status-title { font-size: 18px; font-weight: 700; color: var(--success); margin-bottom: 4px; text-shadow: 0 1px 8px rgba(255,255,255,0.9); }
-  .pill { display: inline-block; background: rgba(241, 245, 249, 0.9); backdrop-filter: blur(4px); padding: 5px 12px; border-radius: 20px; font-size: 11.5px; font-weight: 600; color: var(--muted); margin-bottom: 5px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .status-title { font-size: 18px; font-weight: 700; color: var(--success); margin-bottom: 4px; }
+  .pill {
+    display: inline-block; background: var(--pill-bg); backdrop-filter: blur(8px);
+    border: 1px solid var(--border); padding: 5px 12px; border-radius: 20px;
+    font-size: 11.5px; font-weight: 600; color: var(--muted); margin-bottom: 5px;
+    max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
 
   /* IP Location Pill */
   .loc-row {
@@ -494,10 +620,10 @@ const htmlUI = `<!DOCTYPE html>
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    background: rgba(239, 246, 255, 0.92);
-    backdrop-filter: blur(4px);
-    border: 1px solid #dbeafe;
-    color: #1e40af;
+    background: rgba(var(--primary-rgb), 0.12);
+    backdrop-filter: blur(8px);
+    border: 1px solid rgba(var(--primary-rgb), 0.28);
+    color: var(--text);
     padding: 3.5px 11px;
     border-radius: 20px;
     font-size: 11px;
@@ -512,17 +638,23 @@ const htmlUI = `<!DOCTYPE html>
     color: var(--primary);
   }
 
-  .auto-badge { display: inline-block; font-size: 10.5px; font-weight: 600; color: var(--primary); margin-bottom: 10px; background: rgba(255,255,255,0.75); padding: 1px 8px; border-radius: 10px; }
+  .auto-badge {
+    display: inline-block; font-size: 10.5px; font-weight: 600; color: var(--primary);
+    margin-bottom: 10px; background: var(--pill-bg); border: 1px solid var(--border);
+    padding: 1.5px 9px; border-radius: 10px;
+  }
 
   /* Traffic Speed Monitor Card - Muncul 2 detik setelah transisi dengan fade */
   .traffic-card {
-    background: rgba(255, 255, 255, 0.86);
-    backdrop-filter: blur(6px);
-    border: 1px solid rgba(226, 232, 240, 0.9);
+    background: var(--pill-bg);
+    backdrop-filter: blur(12px);
+    border: 1px solid var(--border);
     border-radius: 16px;
     padding: 10px 12px 8px 12px;
     margin-bottom: 12px;
-    box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+    box-shadow:
+      0 4px 14px rgba(15, 23, 42, 0.08),
+      inset 0 1px 0 var(--refraction-top);
     width: 100%;
     opacity: 0;
     transform: translateY(8px);
@@ -554,12 +686,12 @@ const htmlUI = `<!DOCTYPE html>
     width: 14px;
     height: 3px;
     border-radius: 3px;
-    background: linear-gradient(90deg, #ef6c57, #8b5cf6, #3b82f6);
+    background: var(--primary);
   }
   .line-legend-dash {
     width: 14px;
     height: 0;
-    border-top: 2px dashed #94a3b8;
+    border-top: 2px dashed var(--muted);
   }
   .speed-label {
     color: var(--muted);
@@ -572,31 +704,133 @@ const htmlUI = `<!DOCTYPE html>
     display: block;
   }
 
-  .backdrop { position: fixed; inset: 0; background: rgba(15,23,42,0.45); backdrop-filter: blur(4px); display: flex; align-items: center; justify-content: center; opacity: 0; pointer-events: none; transition: 0.25s; z-index: 50; padding: 24px; }
+  .backdrop { position: fixed; inset: 0; background: rgba(2,6,23,0.55); backdrop-filter: blur(6px); display: flex; align-items: center; justify-content: center; opacity: 0; pointer-events: none; transition: 0.25s; z-index: 50; padding: 18px; }
   .backdrop.active { opacity: 1; pointer-events: auto; }
-  .dialog { background: var(--surface); width: 100%; max-width: 286px; border-radius: 20px; padding: 20px; box-shadow: 0 20px 35px rgba(0,0,0,0.2); transform: scale(0.88) translateY(10px); transition: 0.28s cubic-bezier(0.34,1.56,0.64,1); }
+  .dialog {
+    background: var(--dialog-bg);
+    backdrop-filter: blur(16px);
+    color: var(--text);
+    width: 100%; max-width: 302px; border-radius: 20px; padding: 18px;
+    border: 1px solid var(--border);
+    box-shadow:
+      0 20px 35px rgba(0,0,0,0.32),
+      inset 0 1px 0 var(--refraction-top);
+    transform: scale(0.88) translateY(10px);
+    transition: 0.28s cubic-bezier(0.34,1.56,0.64,1);
+    max-height: 92vh;
+    overflow-y: auto;
+  }
   .backdrop.active .dialog { transform: scale(1) translateY(0); }
-  .m-title { font-size: 16px; font-weight: 700; margin-bottom: 6px; display: flex; align-items: center; gap: 8px; }
-  .m-desc { font-size: 12px; color: var(--muted); margin-bottom: 14px; line-height: 1.4; }
+  .m-title { font-size: 15.5px; font-weight: 700; margin-bottom: 4px; display: flex; align-items: center; gap: 8px; }
+  .m-desc { font-size: 11.5px; color: var(--muted); margin-bottom: 12px; line-height: 1.35; }
   .m-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
   .btn-text { background: transparent; border: none; padding: 8px 12px; border-radius: 10px; font-size: 13px; font-weight: 600; color: var(--muted); cursor: pointer; }
-  .btn-text:hover { background: #f1f5f9; }
+  .btn-text:hover { background: rgba(var(--primary-rgb), 0.12); color: var(--text); }
   .btn-sm { padding: 8px 14px; width: auto; flex: none; font-size: 13px; border-radius: 10px; }
   .spinner { width: 16px; height: 16px; border: 2.5px solid rgba(255,255,255,0.35); border-top-color: #fff; border-radius: 50%; animation: spin 0.7s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* Material Design Theme Controls */
+  .theme-section-title {
+    font-size: 10.5px;
+    font-weight: 700;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    margin: 8px 0 6px 0;
+  }
+  .mode-seg {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+    margin-bottom: 10px;
+  }
+  .mode-btn {
+    padding: 7px 6px;
+    border-radius: 10px;
+    border: 1.5px solid var(--border);
+    background: var(--input-bg);
+    color: var(--text);
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: 0.18s;
+  }
+  .mode-btn.active {
+    border-color: var(--primary);
+    background: rgba(var(--primary-rgb), 0.16);
+    color: var(--primary);
+  }
+  .md-swatches {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 5px;
+    margin-bottom: 8px;
+  }
+  .swatch {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    border: 2px solid transparent;
+    cursor: pointer;
+    transition: transform 0.18s, border-color 0.18s;
+    box-shadow: 0 2px 6px rgba(0,0,0,0.18);
+  }
+  .swatch:hover { transform: scale(1.12); }
+  .swatch.selected {
+    border-color: var(--text);
+    transform: scale(1.14);
+  }
+  .picker-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+    margin-top: 6px;
+  }
+  .picker-box {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    background: var(--input-bg);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 6px 4px;
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .picker-box input[type="color"] {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 28px;
+    height: 20px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    cursor: pointer;
+    padding: 0;
+  }
+  .picker-box input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
+  .picker-box input[type="color"]::-webkit-color-swatch {
+    border: 1px solid rgba(255,255,255,0.35);
+    border-radius: 5px;
+  }
 
   /* Quick Profile Chips di Modal Chrome */
   .chip-row {
     display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; max-height: 62px; overflow-y: auto;
   }
   .p-chip {
-    background: #eff6ff; color: var(--primary); border: 1px solid #bfdbfe;
+    background: rgba(var(--primary-rgb), 0.12); color: var(--primary);
+    border: 1px solid rgba(var(--primary-rgb), 0.28);
     padding: 3px 9px; border-radius: 8px; font-size: 11px; font-weight: 600;
     cursor: pointer; transition: 0.15s;
   }
   .p-chip:hover { background: var(--primary); color: #fff; border-color: var(--primary); }
   .proxy-info {
-    background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px;
+    background: var(--input-bg); border: 1px solid var(--border); border-radius: 10px;
     padding: 7px 10px; font-size: 11px; color: var(--muted); font-family: Consolas, monospace;
     margin-bottom: 6px; word-break: break-all;
   }
@@ -629,7 +863,10 @@ const htmlUI = `<!DOCTYPE html>
 </style>
 </head>
 <body>
-<div class="card" id="main-card" data-trans="cube">
+<div class="card" id="main-card" data-trans="cube" data-theme="light">
+  <!-- GLASS AMBIENT LAYER -->
+  <div class="glass-ambient"></div>
+
   <!-- 3D WIREFRAME GLOBE BACKGROUND -->
   <canvas id="globe-bg"></canvas>
 
@@ -660,7 +897,7 @@ const htmlUI = `<!DOCTYPE html>
     <!-- VIEW 1: INPUT -->
     <div id="v-in" class="view">
       <div class="header">
-        <div class="badge" id="shield-hold" title="Tahan untuk memilih mode transisi">
+        <div class="badge" id="shield-hold" title="Tahan untuk transisi & tema">
           <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
         </div>
         <h2>SSH SOCKS5 Tunnel</h2>
@@ -709,7 +946,7 @@ const htmlUI = `<!DOCTYPE html>
       <div id="traffic-card" class="traffic-card">
         <div class="traffic-header">
           <div class="speed-item">
-            <span class="line-legend-solid"></span>
+            <span class="line-legend-solid" id="legend-dl"></span>
             <span class="speed-label">DL</span>
             <span id="dl-val">0 B/s</span>
           </div>
@@ -727,16 +964,16 @@ const htmlUI = `<!DOCTYPE html>
   </div>
 </div>
 
-<!-- HIDDEN EASTER EGG MODAL: TRANSITION SELECTOR (HOLD IKON PERISAI) -->
+<!-- HIDDEN MODAL: TRANSITION + MATERIAL THEME + GLASS REFRACTION -->
 <div id="trans-modal" class="backdrop">
   <div class="dialog">
     <div class="m-title">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="2.2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-      <span>Transisi Halaman</span>
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+      <span>Transisi & Tema</span>
     </div>
-    <div class="m-desc">Pilih efek transisi perpindahan ke halaman terkoneksi.</div>
+    <div class="m-desc">Atur transisi halaman, mode tema, dan warna Material Design.</div>
 
-    <div class="field always-float" style="margin-bottom:10px">
+    <div class="field always-float" style="margin-bottom:8px">
       <select id="trans-select" onchange="onTransitionSelectChange()">
         <option value="cube">Cube (Rotasi Kubus 3D)</option>
         <option value="stack">Stack (Tumpukan Kedalaman)</option>
@@ -753,6 +990,40 @@ const htmlUI = `<!DOCTYPE html>
         <option value="iris">Laser Iris (Bukaan Lensa)</option>
       </select>
       <label>Mode Transisi</label>
+    </div>
+
+    <div class="theme-section-title">Mode Surface & Glass Refraction</div>
+    <div class="mode-seg">
+      <button class="mode-btn active" id="mode-light" onclick="setThemeMode('light')">Light</button>
+      <button class="mode-btn" id="mode-dark" onclick="setThemeMode('dark')">Dark</button>
+      <button class="mode-btn" id="mode-glass" onclick="setThemeMode('glass')">Glass</button>
+    </div>
+
+    <div class="theme-section-title">Material Design Swatches</div>
+    <div class="md-swatches" id="md-swatches">
+      <span class="swatch selected" data-color="#2563eb" style="background:#2563eb" title="Blue 600" onclick="applyMaterialPreset('#2563eb')"></span>
+      <span class="swatch" data-color="#4f46e5" style="background:#4f46e5" title="Indigo 600" onclick="applyMaterialPreset('#4f46e5')"></span>
+      <span class="swatch" data-color="#7c3aed" style="background:#7c3aed" title="Violet 600" onclick="applyMaterialPreset('#7c3aed')"></span>
+      <span class="swatch" data-color="#0d9488" style="background:#0d9488" title="Teal 600" onclick="applyMaterialPreset('#0d9488')"></span>
+      <span class="swatch" data-color="#059669" style="background:#059669" title="Emerald 600" onclick="applyMaterialPreset('#059669')"></span>
+      <span class="swatch" data-color="#d97706" style="background:#d97706" title="Amber 600" onclick="applyMaterialPreset('#d97706')"></span>
+      <span class="swatch" data-color="#e11d48" style="background:#e11d48" title="Rose 600" onclick="applyMaterialPreset('#e11d48')"></span>
+      <span class="swatch" data-color="#475569" style="background:#475569" title="Slate 600" onclick="applyMaterialPreset('#475569')"></span>
+    </div>
+
+    <div class="picker-grid">
+      <label class="picker-box">
+        <span>Tombol & Teks</span>
+        <input type="color" id="pick-accent" value="#2563eb" oninput="onCustomColorsChange()">
+      </label>
+      <label class="picker-box">
+        <span>Globe</span>
+        <input type="color" id="pick-globe" value="#2563eb" oninput="onCustomColorsChange()">
+      </label>
+      <label class="picker-box">
+        <span>Line Chart</span>
+        <input type="color" id="pick-chart" value="#3b82f6" oninput="onCustomColorsChange()">
+      </label>
     </div>
 
     <div class="m-actions">
@@ -778,7 +1049,7 @@ const htmlUI = `<!DOCTYPE html>
 <div id="chrome-modal" class="backdrop">
   <div class="dialog">
     <div class="m-title">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="2.2"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="4"/><line x1="21.17" y1="8" x2="12" y2="8"/><line x1="3.95" y1="6.06" x2="8.54" y2="14"/><line x1="10.88" y1="21.94" x2="15.46" y2="14"/></svg>
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="4"/><line x1="21.17" y1="8" x2="12" y2="8"/><line x1="3.95" y1="6.06" x2="8.54" y2="14"/><line x1="10.88" y1="21.94" x2="15.46" y2="14"/></svg>
       <span>Chrome SOCKS5 Profile</span>
     </div>
     <div class="m-desc">Buat atau buka profil Chrome terisolasi langsung dengan proxy tunnel aktif.</div>
@@ -805,6 +1076,10 @@ const htmlUI = `<!DOCTYPE html>
   let savedHost = "";
   let savedChromeProf = "profile01";
   let savedTransition = "cube";
+  let savedThemeMode = "light";
+  let savedAccent = "#2563eb";
+  let savedGlobeColor = "#2563eb";
+  let savedChartColor = "#3b82f6";
   let activeConnectedPort = "1080";
   let isAuto = false;
   let toastTimer = null;
@@ -816,6 +1091,83 @@ const htmlUI = `<!DOCTYPE html>
     "cube", "stack", "flip", "fold", "warp", "door", "pendulum", "origami",
     "particles", "shred", "vortex", "gravity", "iris"
   ]);
+
+  function hexToRgb(hex) {
+    const clean = (hex || "#2563eb").replace("#", "");
+    if (clean.length !== 6) return { r: 37, g: 99, b: 235 };
+    return {
+      r: parseInt(clean.slice(0, 2), 16) || 37,
+      g: parseInt(clean.slice(2, 4), 16) || 99,
+      b: parseInt(clean.slice(4, 6), 16) || 235
+    };
+  }
+
+  function darkenHex(hex, factor = 0.82) {
+    const { r, g, b } = hexToRgb(hex);
+    const d = (v) => Math.max(0, Math.min(255, Math.round(v * factor))).toString(16).padStart(2, "0");
+    return "#" + d(r) + d(g) + d(b);
+  }
+
+  function applyThemeState(mode, accent, globeCol, chartCol) {
+    savedThemeMode = ["light", "dark", "glass"].includes(mode) ? mode : "light";
+    savedAccent = accent || "#2563eb";
+    savedGlobeColor = globeCol || savedAccent;
+    savedChartColor = chartCol || savedAccent;
+
+    const card = document.getElementById("main-card");
+    if (card) card.setAttribute("data-theme", savedThemeMode);
+
+    ["light", "dark", "glass"].forEach(m => {
+      const btn = document.getElementById("mode-" + m);
+      if (btn) btn.classList.toggle("active", m === savedThemeMode);
+    });
+
+    const { r, g, b } = hexToRgb(savedAccent);
+    const root = document.documentElement.style;
+    root.setProperty("--primary", savedAccent);
+    root.setProperty("--primary-h", darkenHex(savedAccent, 0.84));
+    root.setProperty("--primary-rgb", r + ", " + g + ", " + b);
+
+    const legendDl = document.getElementById("legend-dl");
+    if (legendDl) legendDl.style.background = savedChartColor;
+
+    const pAcc = document.getElementById("pick-accent");
+    const pGlb = document.getElementById("pick-globe");
+    const pCh = document.getElementById("pick-chart");
+    if (pAcc) pAcc.value = savedAccent;
+    if (pGlb) pGlb.value = savedGlobeColor;
+    if (pCh) pCh.value = savedChartColor;
+
+    document.querySelectorAll("#md-swatches .swatch").forEach(sw => {
+      sw.classList.toggle("selected", sw.getAttribute("data-color").toLowerCase() === savedAccent.toLowerCase());
+    });
+
+    renderSpeedChart();
+  }
+
+  function persistThemeConfig() {
+    if (window.goSetThemeConfig) {
+      window.goSetThemeConfig(savedThemeMode, savedAccent, savedGlobeColor, savedChartColor);
+    }
+  }
+
+  function setThemeMode(mode) {
+    applyThemeState(mode, savedAccent, savedGlobeColor, savedChartColor);
+    persistThemeConfig();
+  }
+
+  function applyMaterialPreset(hex) {
+    applyThemeState(savedThemeMode, hex, hex, hex);
+    persistThemeConfig();
+  }
+
+  function onCustomColorsChange() {
+    const acc = document.getElementById("pick-accent").value;
+    const glb = document.getElementById("pick-globe").value;
+    const ch = document.getElementById("pick-chart").value;
+    applyThemeState(savedThemeMode, acc, glb, ch);
+    persistThemeConfig();
+  }
 
   function applyTransitionMode(mode) {
     const clean = VALID_TRANSITIONS.has(mode) ? mode : "cube";
@@ -829,6 +1181,7 @@ const htmlUI = `<!DOCTYPE html>
   function openTransitionModal() {
     const sel = document.getElementById('trans-select');
     if (sel) sel.value = savedTransition || "cube";
+    applyThemeState(savedThemeMode, savedAccent, savedGlobeColor, savedChartColor);
     document.getElementById('trans-modal').classList.add('active');
   }
 
@@ -861,7 +1214,7 @@ const htmlUI = `<!DOCTYPE html>
     canvas.height = Math.round(rect.height * dpr);
     canvas.classList.add('active');
 
-    const colors = ["#2563eb", "#3b82f6", "#10b981", "#8b5cf6", "#ef6c57", "#60a5fa"];
+    const colors = [savedAccent, savedGlobeColor, savedChartColor, "#10b981", "#f59e0b", "#38bdf8"];
     fxParticles = [];
     const count = 68;
     const cx = rect.width * 0.5;
@@ -1023,14 +1376,15 @@ const htmlUI = `<!DOCTYPE html>
     ctx.scale(dpr, dpr);
     ctx.clearRect(0, 0, rect.width, rect.height);
 
+    const { r: gr, g: gg, b: gb } = hexToRgb(savedGlobeColor);
     const cx = rect.width * 0.5;
     const cy = rect.height * 0.44;
     const radius = Math.min(rect.width, rect.height) * 0.43;
 
     const halo = ctx.createRadialGradient(cx, cy, radius * 0.75, cx, cy, radius * 1.08);
-    halo.addColorStop(0, "rgba(37, 99, 235, 0.02)");
-    halo.addColorStop(0.85, "rgba(37, 99, 235, 0.055)");
-    halo.addColorStop(1, "rgba(37, 99, 235, 0)");
+    halo.addColorStop(0, "rgba(" + gr + "," + gg + "," + gb + ",0.02)");
+    halo.addColorStop(0.85, "rgba(" + gr + "," + gg + "," + gb + ",0.08)");
+    halo.addColorStop(1, "rgba(" + gr + "," + gg + "," + gb + ",0)");
     ctx.fillStyle = halo;
     ctx.beginPath();
     ctx.arc(cx, cy, radius * 1.08, 0, Math.PI * 2);
@@ -1038,7 +1392,7 @@ const htmlUI = `<!DOCTYPE html>
 
     ctx.beginPath();
     ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-    ctx.strokeStyle = "rgba(148, 163, 184, 0.26)";
+    ctx.strokeStyle = "rgba(" + gr + "," + gg + "," + gb + ",0.28)";
     ctx.lineWidth = 1.1;
     ctx.stroke();
 
@@ -1054,7 +1408,7 @@ const htmlUI = `<!DOCTYPE html>
           started = false;
         }
       }
-      ctx.strokeStyle = lat === 0 ? "rgba(37, 99, 235, 0.14)" : "rgba(148, 163, 184, 0.11)";
+      ctx.strokeStyle = lat === 0 ? "rgba(" + gr + "," + gg + "," + gb + ",0.20)" : "rgba(" + gr + "," + gg + "," + gb + ",0.12)";
       ctx.lineWidth = lat === 0 ? 1.0 : 0.7;
       ctx.stroke();
     }
@@ -1071,7 +1425,7 @@ const htmlUI = `<!DOCTYPE html>
           started = false;
         }
       }
-      ctx.strokeStyle = "rgba(148, 163, 184, 0.11)";
+      ctx.strokeStyle = "rgba(" + gr + "," + gg + "," + gb + ",0.12)";
       ctx.lineWidth = 0.7;
       ctx.stroke();
     }
@@ -1090,7 +1444,7 @@ const htmlUI = `<!DOCTYPE html>
           started = false;
         }
       }
-      ctx.strokeStyle = "rgba(37, 99, 235, 0.25)";
+      ctx.strokeStyle = "rgba(" + gr + "," + gg + "," + gb + ",0.36)";
       ctx.lineWidth = 1.15;
       ctx.stroke();
     });
@@ -1138,7 +1492,7 @@ const htmlUI = `<!DOCTYPE html>
 
         if (pinLabel) {
           ctx.font = "700 9.5px 'Segoe UI', sans-serif";
-          ctx.fillStyle = "rgba(30, 64, 175, 0.8)";
+          ctx.fillStyle = savedThemeMode === "light" ? "rgba(30, 64, 175, 0.85)" : "rgba(226, 232, 240, 0.9)";
           ctx.textAlign = "left";
           ctx.textBaseline = "middle";
           ctx.fillText(pinLabel, p.x + 9, pinTopY);
@@ -1249,7 +1603,7 @@ const htmlUI = `<!DOCTYPE html>
     const maxVal = rawMax * 1.15;
 
     ctx.font = "600 9.5px 'Segoe UI', sans-serif";
-    ctx.fillStyle = "#94a3b8";
+    ctx.fillStyle = savedThemeMode === "light" ? "#94a3b8" : "#cbd5e1";
     ctx.textAlign = "right";
     ctx.textBaseline = "middle";
 
@@ -1257,7 +1611,7 @@ const htmlUI = `<!DOCTYPE html>
     levels.forEach((lvl) => {
       const y = padTop + chartH * (1 - lvl);
       ctx.beginPath();
-      ctx.strokeStyle = "rgba(226, 232, 240, 0.7)";
+      ctx.strokeStyle = savedThemeMode === "light" ? "rgba(226, 232, 240, 0.7)" : "rgba(148, 163, 184, 0.22)";
       ctx.lineWidth = 1;
       ctx.setLineDash([]);
       ctx.moveTo(padLeft, y);
@@ -1292,7 +1646,7 @@ const htmlUI = `<!DOCTYPE html>
     const dlPts = toPoints(dlHistory);
 
     ctx.save();
-    ctx.strokeStyle = "#94a3b8";
+    ctx.strokeStyle = savedThemeMode === "light" ? "#94a3b8" : "#cbd5e1";
     ctx.lineWidth = 1.8;
     ctx.lineCap = "round";
     ctx.setLineDash([4, 4]);
@@ -1300,11 +1654,7 @@ const htmlUI = `<!DOCTYPE html>
     ctx.restore();
 
     ctx.save();
-    const grad = ctx.createLinearGradient(padLeft, 0, padLeft + chartW, 0);
-    grad.addColorStop(0.0, "#ef6c57");
-    grad.addColorStop(0.45, "#a855f7");
-    grad.addColorStop(1.0, "#3b82f6");
-    ctx.strokeStyle = grad;
+    ctx.strokeStyle = savedChartColor;
     ctx.lineWidth = 2.4;
     ctx.lineCap = "round";
     ctx.setLineDash([]);
@@ -1406,6 +1756,7 @@ const htmlUI = `<!DOCTYPE html>
       if (c.transition) {
         applyTransitionMode(c.transition);
       }
+      applyThemeState(c.theme_mode, c.accent_color, c.globe_color, c.chart_color);
       updateSubtitlePort();
       if (c.password) { savedPass = c.password; }
       isAuto = !!c.auto_reconnect;
@@ -1415,7 +1766,7 @@ const htmlUI = `<!DOCTYPE html>
     setupCheckHoldEasterEgg();
   });
 
-  // Hold ikon perisai di halaman input untuk memunculkan modal pilihan transisi
+  // Hold ikon perisai di halaman input untuk memunculkan modal transisi + tema
   function setupShieldHoldEasterEgg() {
     const badge = document.getElementById('shield-hold');
     if (!badge) return;
@@ -1644,10 +1995,35 @@ func normalizeTransition(t string) string {
 	}
 }
 
+func normalizeThemeMode(m string) string {
+	switch strings.TrimSpace(strings.ToLower(m)) {
+	case "dark", "glass":
+		return strings.TrimSpace(strings.ToLower(m))
+	default:
+		return "light"
+	}
+}
+
+func normalizeHexColor(c string, fallback string) string {
+	clean := strings.TrimSpace(c)
+	if matched, _ := regexp.MatchString(`^#[0-9a-fA-F]{6}$`, clean); matched {
+		return clean
+	}
+	return fallback
+}
+
 func getConfig() Config {
 	data, err := os.ReadFile(ConfigFile)
 	if err != nil {
-		return Config{LocalPort: "1080", ChromeProfile: "profile01", Transition: "cube"}
+		return Config{
+			LocalPort:     "1080",
+			ChromeProfile: "profile01",
+			Transition:    "cube",
+			ThemeMode:     "light",
+			AccentColor:   "#2563eb",
+			GlobeColor:    "#2563eb",
+			ChartColor:    "#3b82f6",
+		}
 	}
 	var cfg Config
 	_ = json.Unmarshal(data, &cfg)
@@ -1658,26 +2034,39 @@ func getConfig() Config {
 		cfg.ChromeProfile = "profile01"
 	}
 	cfg.Transition = normalizeTransition(cfg.Transition)
+	cfg.ThemeMode = normalizeThemeMode(cfg.ThemeMode)
+	cfg.AccentColor = normalizeHexColor(cfg.AccentColor, "#2563eb")
+	cfg.GlobeColor = normalizeHexColor(cfg.GlobeColor, cfg.AccentColor)
+	cfg.ChartColor = normalizeHexColor(cfg.ChartColor, "#3b82f6")
 	return cfg
 }
 
-func saveConfig(user, host, localPort, pass string, auto bool, chromeProf string, transition string) {
-	if strings.TrimSpace(localPort) == "" {
-		localPort = "1080"
+func saveConfigFromStruct(cfg Config) {
+	if strings.TrimSpace(cfg.LocalPort) == "" {
+		cfg.LocalPort = "1080"
 	}
-	if strings.TrimSpace(chromeProf) == "" {
-		chromeProf = "profile01"
+	if strings.TrimSpace(cfg.ChromeProfile) == "" {
+		cfg.ChromeProfile = "profile01"
 	}
-	data, _ := json.Marshal(Config{
-		Username:      user,
-		Host:          host,
-		LocalPort:     localPort,
-		Password:      pass,
-		AutoReconnect: auto,
-		ChromeProfile: chromeProf,
-		Transition:    normalizeTransition(transition),
-	})
+	cfg.Transition = normalizeTransition(cfg.Transition)
+	cfg.ThemeMode = normalizeThemeMode(cfg.ThemeMode)
+	cfg.AccentColor = normalizeHexColor(cfg.AccentColor, "#2563eb")
+	cfg.GlobeColor = normalizeHexColor(cfg.GlobeColor, cfg.AccentColor)
+	cfg.ChartColor = normalizeHexColor(cfg.ChartColor, "#3b82f6")
+	data, _ := json.Marshal(cfg)
 	_ = os.WriteFile(ConfigFile, data, 0644)
+}
+
+func saveConfig(user, host, localPort, pass string, auto bool, chromeProf string, transition string) {
+	prev := getConfig()
+	prev.Username = user
+	prev.Host = host
+	prev.LocalPort = localPort
+	prev.Password = pass
+	prev.AutoReconnect = auto
+	prev.ChromeProfile = chromeProf
+	prev.Transition = transition
+	saveConfigFromStruct(prev)
 }
 
 func getChromeBaseUserDataDir() string {
@@ -1826,7 +2215,6 @@ func lookupServerLocation(hostInput string) {
 
 	client := &http.Client{Timeout: 6 * time.Second}
 
-	// Sumber 1: ipwho.is (HTTPS, menyertakan latitude & longitude)
 	if resp, err := client.Get("https://ipwho.is/" + ipAddr); err == nil {
 		defer resp.Body.Close()
 		var data struct {
@@ -1855,7 +2243,6 @@ func lookupServerLocation(hostInput string) {
 		}
 	}
 
-	// Fallback Sumber 2: ip-api.com
 	if resp, err := client.Get("http://ip-api.com/json/" + ipAddr + "?fields=status,country,regionName,city,lat,lon"); err == nil {
 		defer resp.Body.Close()
 		var data struct {
@@ -2007,10 +2394,8 @@ func connectWorker(user, host, localPort, password string, auto bool, isRetry bo
 		_ = server.Serve(ln)
 	}()
 
-	// Deteksi lokasi IP & koordinat server SSH secara asinkron
 	go lookupServerLocation(host)
 
-	// Goroutine pemantau kecepatan Upload & Download tiap 1 detik
 	go func(c *ssh.Client) {
 		ticker := time.NewTicker(1 * time.Second)
 		defer ticker.Stop()
@@ -2041,7 +2426,6 @@ func connectWorker(user, host, localPort, password string, auto bool, isRetry bo
 		}
 	}(client)
 
-	// Goroutine Keepalive SSH tiap 8 detik
 	go func(c *ssh.Client) {
 		ticker := time.NewTicker(8 * time.Second)
 		defer ticker.Stop()
@@ -2128,6 +2512,15 @@ func main() {
 	_ = w.Bind("goSetTransition", func(mode string) {
 		cfg := getConfig()
 		saveConfig(cfg.Username, cfg.Host, cfg.LocalPort, cfg.Password, cfg.AutoReconnect, cfg.ChromeProfile, mode)
+	})
+
+	_ = w.Bind("goSetThemeConfig", func(mode, accent, globeCol, chartCol string) {
+		cfg := getConfig()
+		cfg.ThemeMode = mode
+		cfg.AccentColor = accent
+		cfg.GlobeColor = globeCol
+		cfg.ChartColor = chartCol
+		saveConfigFromStruct(cfg)
 	})
 
 	_ = w.Bind("goStartConnect", func(user, host, localPort, password string, auto bool) bool {
